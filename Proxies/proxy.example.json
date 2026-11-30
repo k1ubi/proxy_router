@@ -63,5 +63,16 @@
             "bind_port": 10800,
             "bind_addr": "127.0.0.1"
         }
+    },
+    {
+        "id": "vpn",
+        "type": "wireguard",
+        "tags": ["example"],
+        "options": {
+            "config": "/etc/wireguard/engagement.conf",
+            "interface": "engagement",
+            "endpoint": "vpn.example.com",
+            "routes": ["10.20.0.0/16"]
+        }
     }
 ]

@@ -14,8 +14,9 @@ from __future__ import annotations
 import json
 import os
 import signal
+import subprocess
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from . import paths
@@ -37,6 +38,9 @@ class TunnelRecord:
     cmd0: str = ""  # argv[0..] joined, masked; used as a sanity check on reuse
     host: str = "127.0.0.1"  # endpoint host for the proxychains entry
     proxy_type: str = "socks5"  # proxychains proxy type (socks5/http/...)
+    # For process-less backends that activate external state (e.g. WireGuard via
+    # wg-quick): the command to run on `down` to deactivate it. Empty otherwise.
+    teardown_cmd: list = field(default_factory=list)
 
     def uptime(self) -> float:
         return max(0.0, time.time() - self.started_at)
@@ -111,7 +115,26 @@ class Store:
         self._write(rows)
 
     def stop(self, record: TunnelRecord, grace: float = 3.0) -> bool:
-        """Terminate only this record's PID (TERM, then KILL). Never host-wide."""
+        """Terminate only this record's PID (TERM, then KILL). Never host-wide.
+
+        A process-less record (pid <= 0) that carries a ``teardown_cmd`` — e.g.
+        WireGuard, torn down with ``wg-quick down`` — has that command run
+        instead; failures are reported but still drop the record.
+        """
+        if record.pid <= 0 and record.teardown_cmd:
+            try:
+                result = subprocess.run(
+                    list(record.teardown_cmd), stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                )
+                if result.returncode != 0:
+                    detail = (result.stderr or b"").decode("utf-8", "replace").strip()
+                    print(f"[WARN] Teardown of '{record.tunnel_id}' exited "
+                          f"{result.returncode}: {detail}")
+            except (OSError, subprocess.SubprocessError) as exc:
+                print(f"[WARN] Teardown of '{record.tunnel_id}' failed: {exc}")
+            self.remove(record)
+            return True
         if _pid_alive(record.pid):
             try:
                 os.kill(record.pid, signal.SIGTERM)

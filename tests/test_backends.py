@@ -18,7 +18,8 @@ from proxyrouter.state import Store
 
 def test_registry_knows_all_backends():
     names = set(backends.available())
-    assert {"neo-regeorg", "ssh", "chisel", "upstream", "ligolo-ng", "frp"} <= names
+    assert {"neo-regeorg", "ssh", "chisel", "upstream", "ligolo-ng", "frp",
+            "wireguard"} <= names
 
 
 def test_get_is_case_insensitive():
@@ -28,7 +29,7 @@ def test_get_is_case_insensitive():
 
 def test_get_unknown_raises():
     with pytest.raises(BackendError, match="Unknown tunnel type"):
-        backends.get("wireguard")
+        backends.get("nonsense-backend")
 
 
 # ---------- ssh ----------
@@ -228,3 +229,80 @@ def test_frp_does_not_allocate_local_port():
     b = backends.get("frp")
     assert b.allocates_local_port is False
     assert b.exposes_local_socks is True
+
+
+# ---------- wireguard ----------
+
+def _wg(**opts) -> Tunnel:
+    return Tunnel(id="w", type="wireguard", options=opts)
+
+
+def test_wireguard_setup_and_teardown_commands():
+    b = backends.get("wireguard")
+    t = _wg(config="/etc/wireguard/wg0.conf")
+    assert b.setup_command(t, None) == ["wg-quick", "up", "/etc/wireguard/wg0.conf"]
+    assert b.teardown_command(t) == ["wg-quick", "down", "/etc/wireguard/wg0.conf"]
+
+
+def test_wireguard_custom_binary():
+    b = backends.get("wireguard")
+    t = _wg(config="wg0", wg_quick_bin="/opt/wg-quick")
+    assert b.setup_command(t, None)[0] == "/opt/wg-quick"
+
+
+def test_wireguard_requires_config():
+    with pytest.raises(BackendError, match="needs options"):
+        backends.get("wireguard").setup_command(_wg(), None)
+
+
+def test_wireguard_proxy_spec_is_tun():
+    b = backends.get("wireguard")
+    # endpoint, when given, is the recorded host
+    assert b.proxy_spec(_wg(config="wg0", endpoint="vpn.example.com"), 0) == \
+        ("tun", "vpn.example.com", 0)
+    # otherwise the interface name (derived from the config basename)
+    assert b.proxy_spec(_wg(config="/etc/wireguard/corp.conf"), 0) == \
+        ("tun", "corp", 0)
+
+
+def test_wireguard_flags_and_route_hints():
+    b = backends.get("wireguard")
+    assert b.spawns_process is False
+    assert b.exposes_local_socks is False
+    assert b.allocates_local_port is False
+    hints = b.route_hints(_wg(config="wg0", interface="wg0",
+                              routes=["10.0.0.0/8"]))
+    assert hints == ["sudo ip route add 10.0.0.0/8 dev wg0"]
+
+
+def test_wireguard_launch_runs_setup_and_records_teardown(tmp_path, monkeypatch):
+    """up runs wg-quick up (one-shot), records a tun endpoint + the teardown
+    command; down runs wg-quick down. No real wg-quick: capture the calls."""
+    monkeypatch.setenv("PROXY_ROUTER_HOME", str(tmp_path))
+    calls = []
+
+    class _Done:
+        returncode = 0
+        stderr = b""
+
+    def fake_run(cmd, **kwargs):
+        calls.append(list(cmd))
+        return _Done()
+
+    monkeypatch.setattr(runner.subprocess, "run", fake_run)
+    monkeypatch.setattr("proxyrouter.state.subprocess.run", fake_run)
+
+    store = Store(tmp_path / "state.json")
+    t = Tunnel(id="vpn", type="wireguard",
+               options={"config": "/etc/wireguard/wg0.conf", "interface": "wg0"})
+    result = runner.launch(t, "auto", check=False, store=store)
+    assert calls[0] == ["wg-quick", "up", "/etc/wireguard/wg0.conf"]
+    rec = result.record
+    assert rec.pid == 0
+    assert rec.proxy_type == "tun"
+    assert rec.teardown_cmd == ["wg-quick", "down", "/etc/wireguard/wg0.conf"]
+
+    # down runs the teardown command and drops the record
+    store.stop(store.records()[0])
+    assert ["wg-quick", "down", "/etc/wireguard/wg0.conf"] in calls
+    assert store.records() == []

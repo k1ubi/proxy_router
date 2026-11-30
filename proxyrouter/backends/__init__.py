@@ -14,6 +14,7 @@ from .ligolo import LigoloBackend
 from .neoreg import NeoReGeorgBackend
 from .ssh import SSHBackend
 from .upstream import UpstreamBackend
+from .wireguard import WireGuardBackend
 
 _REGISTRY: dict[str, Backend] = {}
 
@@ -36,6 +37,7 @@ register(ChiselBackend())
 register(UpstreamBackend())
 register(LigoloBackend())
 register(FrpBackend())
+register(WireGuardBackend())
 
 
 def available() -> list[str]:

@@ -42,6 +42,12 @@ def preview(tunnel: Tunnel) -> str:
     """The masked command (or a description) ``up`` would run, without launching."""
     backend = backends.get(tunnel.type)
     if not backend.spawns_process:
+        if hasattr(backend, "setup_command"):
+            try:
+                key = secrets.resolve_secret(tunnel.psw)
+            except Exception:
+                key = None
+            return secrets.masked_command(backend.setup_command(tunnel, key), key)
         proxy_type, host, remote_port = backend.proxy_spec(tunnel, 0)
         return f"(static {proxy_type} upstream {host}:{remote_port}; nothing spawned)"
     try:
@@ -90,21 +96,55 @@ def launch(
         if not result.ok:
             raise LaunchError(f"Tunnel '{tunnel.id}' unreachable: {result.detail}")
 
-    # A static upstream (no local process): just record the remote endpoint so
-    # it participates in `conf`/`pc`. Nothing to spawn, nothing to kill.
+    # Backends that don't spawn a supervised process. Two kinds:
+    #   * a static upstream: record the remote endpoint; nothing is run;
+    #   * a one-shot activator (WireGuard via wg-quick): run a setup command
+    #     now and keep the matching teardown command for `down`.
     if not backend.spawns_process:
         proxy_type, host, remote_port = backend.proxy_spec(tunnel, 0)
+        # Replace any prior record first. For an activator this also tears the
+        # old instance down (e.g. the wg interface) before bringing it back up,
+        # since it binds a fixed name and the two can't coexist.
+        _stop_existing(store, tunnel.id)
+
+        teardown_cmd: list[str] = []
+        detail = "static upstream"
+        if hasattr(backend, "setup_command"):
+            setup = backend.setup_command(tunnel, key)
+            log_path = paths.log_dir() / f"{tunnel.id}-setup.log"
+            print(f"Executing: {secrets.masked_command(setup, key)}")
+            proc_env = {**os.environ, **(backend.spawn_env(tunnel, key) or {})}
+            try:
+                with open(log_path, "w", encoding="utf-8") as logfile:
+                    done = subprocess.run(
+                        setup, stdin=subprocess.DEVNULL, stdout=logfile,
+                        stderr=subprocess.STDOUT, env=proc_env,
+                    )
+            except (OSError, subprocess.SubprocessError) as exc:
+                raise LaunchError(
+                    f"Failed to run setup for '{tunnel.id}': {exc}"
+                ) from exc
+            if done.returncode != 0:
+                raise LaunchError(
+                    f"Setup for '{tunnel.id}' exited with code {done.returncode} "
+                    f"(wg-quick usually needs root).\n--- {log_path} ---\n"
+                    f"{_tail(log_path)}"
+                )
+            teardown_cmd = backend.teardown_command(tunnel)
+            detail = "tun activated"
+
         record = TunnelRecord(
             tunnel_id=tunnel.id, backend=backend.name, port=remote_port,
             pid=0, started_at=time.time(), log_path="", cmd0="",
-            host=host, proxy_type=proxy_type,
+            host=host, proxy_type=proxy_type, teardown_cmd=teardown_cmd,
         )
-        _stop_existing(store, tunnel.id)  # don't stack duplicate records
         store.add(record)
         audit.log_event("up", tunnel_id=tunnel.id, backend=backend.name,
                         host=host, port=remote_port, tags=tunnel.tags,
-                        detail="static upstream")
-        return LaunchResult(record=record, ready=True, probe_detail=probe_detail)
+                        detail=detail)
+        notes = backend.route_hints(tunnel) if hasattr(backend, "route_hints") else []
+        return LaunchResult(record=record, ready=True, probe_detail=probe_detail,
+                            notes=notes)
 
     if backend.allocates_local_port:
         # Resolve the local port (auto picks a free one from the default range).

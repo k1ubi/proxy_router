@@ -55,6 +55,7 @@ def doctor() -> list[ToolStatus]:
         ("sshpass", "ssh backend (password auth)"),
         ("chisel", "chisel backend"),
         ("frpc", "frp backend"),
+        ("wg-quick", "wireguard backend"),
         ("proxychains4", "pc / conf"),
     ]
     out = []
