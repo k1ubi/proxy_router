@@ -5,6 +5,32 @@ CLI that collapses pivot tunnels into one manifest.
 up, route, chain, kill — no more hunting through terminal history.
 ```
 
+**`// what it is`**
+
+proxy_router manages the SOCKS/pivot tunnels you stand up during an authorized
+engagement. Declare each tunnel once in a manifest, then `up` / `down` /
+`status` them by name, route commands through them with `proxychains`, chain
+several into a multi-hop path, rotate traffic across a group, and keep them
+alive — all from one tool instead of a scrollback full of one-off `ssh -D` and
+`chisel` invocations.
+
+- **One manifest, many backends** — Neo-reGeorg, `ssh -D`, chisel, static
+  upstream, ligolo-ng, frp and WireGuard, behind a single interface.
+- **State that persists** — `status`, per-tunnel `down`, and health survive
+  across invocations (no more hunting PIDs).
+- **proxychains, done safely** — per-session configs by default; multi-hop
+  chaining with `pc a,b -- <cmd>`.
+- **Rotation** — one local SOCKS port that spreads connections across a group,
+  with failover and remote DNS.
+- **Unattended health** — `watch` restarts dead tunnels with backoff and can
+  ping a webhook on trouble.
+- **Engagement hygiene** — manifest expiry dates, an audit log for the
+  write-up, masked secrets, and `env:NAME` references so keys stay out of the
+  manifest.
+
+> Built for authorized penetration tests, CTFs and red-team engagements you
+> have explicit permission to run.
+
 **`// install`**
 
 ```console
@@ -187,7 +213,7 @@ never lives in the manifest:
 Paths are resolved independently of the working directory. Override with
 `PROXY_ROUTER_MANIFEST`, `PROXY_ROUTER_HOME` and `PROXY_ROUTER_NEOREG`.
 
-> built for authorized penetration tests, CTFs, and red-team engagements you have explicit permission to run.
+**`// license`** — GPLv3 (see [`LICENSE`](LICENSE)). See [`CHANGELOG.md`](CHANGELOG.md) for release history.
 
 ---
 
