@@ -62,9 +62,15 @@ def test_ssh_password_without_sshpass(monkeypatch):
 def test_ssh_password_with_sshpass(monkeypatch):
     monkeypatch.setattr("proxyrouter.backends.ssh.shutil.which",
                         lambda name: "/usr/bin/sshpass")
-    cmd = backends.get("ssh").build_command(_ssh_tunnel(host="h"), 8080, "pw")
-    assert cmd[:3] == ["/usr/bin/sshpass", "-p", "pw"]
+    t = _ssh_tunnel(host="h")
+    cmd = backends.get("ssh").build_command(t, 8080, "pw")
+    # password goes via SSHPASS env (-e), never into argv (no `ps` exposure)
+    assert cmd[:2] == ["/usr/bin/sshpass", "-e"]
+    assert "pw" not in cmd
+    assert "-p" not in cmd
     assert "ssh" in cmd
+    assert backends.get("ssh").spawn_env(t, "pw") == {"SSHPASS": "pw"}
+    assert backends.get("ssh").spawn_env(t, None) is None
 
 
 # ---------- chisel ----------
