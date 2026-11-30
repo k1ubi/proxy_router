@@ -16,7 +16,7 @@ from __future__ import annotations
 import argparse
 import sys
 
-from . import chainrun, ports, proxychains
+from . import chainrun, health, ports, proxychains
 from .backends.base import BackendError
 from .chainrun import ChainError
 from .manifest import ManifestError, load_tunnels, select_tunnel
@@ -24,7 +24,7 @@ from .runner import LaunchError, launch
 from .secrets import SecretError
 from .state import Store
 
-SUBCOMMANDS = {"list", "up", "down", "status", "conf", "pc"}
+SUBCOMMANDS = {"list", "up", "down", "status", "conf", "pc", "watch"}
 
 
 # ---------- shared actions ----------
@@ -83,7 +83,7 @@ def _print_session_conf_hint(port: int, selector: str) -> None:
 
 
 def do_up(tunnel_id: str, port, *, check: bool, proxychain: bool,
-          system_conf: bool, store: Store) -> int:
+          system_conf: bool, force: bool, store: Store) -> int:
     try:
         tunnel = select_tunnel(tunnel_id)
     except ManifestError as exc:
@@ -93,7 +93,7 @@ def do_up(tunnel_id: str, port, *, check: bool, proxychain: bool,
         print(f"[ERROR] Proxy ID '{tunnel_id}' is not in the manifest.")
         return 1
     try:
-        result = launch(tunnel, port, check=check, store=store)
+        result = launch(tunnel, port, check=check, force=force, store=store)
     except (LaunchError, BackendError, SecretError, ValueError) as exc:
         print(f"[ERROR] {exc}")
         return 1
@@ -155,6 +155,16 @@ def do_pc(selector: str, command: list[str], store: Store) -> int:
         return 1
 
 
+def do_watch(ids: list[str], interval: float, store: Store) -> int:
+    try:
+        load_tunnels()  # fail fast on a broken manifest
+    except ManifestError as exc:
+        print(f"[ERROR] {exc}")
+        return 1
+    health.watch(ids, interval=interval, store=store)
+    return 0
+
+
 # ---------- legacy flag mode ----------
 
 def _run_legacy(argv: list[str]) -> int:
@@ -175,6 +185,8 @@ def _run_legacy(argv: list[str]) -> int:
                         help="Edit /etc/proxychains4.conf in place (needs perms).")
     parser.add_argument("--clean", action="store_true",
                         help="Remove all #router_tunnel entries from the system config.")
+    parser.add_argument("--force", action="store_true",
+                        help="Start even if the tunnel's expires date has passed.")
     args = parser.parse_args(argv)
     store = Store()
 
@@ -186,7 +198,7 @@ def _run_legacy(argv: list[str]) -> int:
     if args.proxy_id and args.port:
         rc = do_up(args.proxy_id, args.port, check=not args.no_check,
                    proxychain=args.proxychain, system_conf=args.system_conf,
-                   store=store)
+                   force=args.force, store=store)
     elif args.proxy_id or args.port:
         print("[ERROR] Both --proxy-id and --port are required to start a tunnel.")
         rc = 1
@@ -216,6 +228,8 @@ def _run_subcommands(argv: list[str]) -> int:
                       help="Write a safe per-session proxychains config.")
     p_up.add_argument("--system-conf", action="store_true",
                       help="Edit /etc/proxychains4.conf in place (needs perms).")
+    p_up.add_argument("--force", action="store_true",
+                      help="Start even if the tunnel's expires date has passed.")
 
     p_down = sub.add_parser("down", help="Stop a tunnel by id, port, or 'all'.")
     p_down.add_argument("selector", help="Tunnel id, port, or 'all'.")
@@ -227,9 +241,15 @@ def _run_subcommands(argv: list[str]) -> int:
 
     p_pc = sub.add_parser(
         "pc", help="Run a command through a tunnel: pc <id> -- <command ...>")
-    p_pc.add_argument("selector", help="Tunnel id or port of a running tunnel.")
+    p_pc.add_argument("selector",
+                      help="Tunnel id/port, or a comma-separated chain (a,b).")
     p_pc.add_argument("cmd", nargs=argparse.REMAINDER,
                       help="Command to run (prefix with --).")
+
+    p_watch = sub.add_parser("watch", help="Keep tunnels alive, restart dead ones.")
+    p_watch.add_argument("ids", nargs="+", help="Tunnel ids to keep up.")
+    p_watch.add_argument("--interval", type=float, default=30.0,
+                         help="Seconds between checks (default 30).")
 
     args = parser.parse_args(argv)
     store = Store()
@@ -241,7 +261,7 @@ def _run_subcommands(argv: list[str]) -> int:
     if args.command == "up":
         return do_up(args.id, args.port, check=not args.no_check,
                      proxychain=args.proxychain, system_conf=args.system_conf,
-                     store=store)
+                     force=args.force, store=store)
     if args.command == "down":
         return do_down(args.selector, store)
     if args.command == "conf":
@@ -251,6 +271,8 @@ def _run_subcommands(argv: list[str]) -> int:
         if command and command[0] == "--":
             command = command[1:]
         return do_pc(args.selector, command, store)
+    if args.command == "watch":
+        return do_watch(args.ids, args.interval, store)
     return 2
 
 

@@ -62,6 +62,22 @@ root@node:~/proxy_router# python3 router.py down all    # stop only tunnels this
 opt-in behind `--system-conf` (or the `--clean` flag to remove entries); it now
 makes a backup, writes atomically, and inserts under `[ProxyList]`.
 
+**Multi-hop, expiry and health.**
+
+```console
+# chain operator traffic through several tunnels, in order (a -> b -> target)
+root@node:~# python3 router.py pc a,b -- nmap -sT 10.10.0.0/24
+
+# keep a set of tunnels alive, restarting any that die (backoff per tunnel)
+root@node:~# python3 router.py watch web ssh1 --interval 30
+
+# a tunnel past its manifest `expires` date is refused (override with --force),
+# and `watch` auto-stops one that expires while running
+```
+
+For SSH you can also pivot the connection itself with `options.jump` (ssh
+`ProxyJump`), so the tunnel is established through a bastion.
+
 The original flags (`--list`, `--proxy-id`, `--port`, `--killall`, `--proxychain`,
 `--clean`) still work as aliases. Note: `--proxychain` now writes a per-session
 config instead of editing the system file; use `--system-conf` for the old

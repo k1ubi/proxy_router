@@ -12,7 +12,7 @@ import subprocess
 import time
 from dataclasses import dataclass
 
-from . import backends, paths, ports, secrets
+from . import backends, expiry, paths, ports, secrets
 from .manifest import Tunnel
 from .state import Store, TunnelRecord
 
@@ -42,12 +42,20 @@ def launch(
     *,
     check: bool = True,
     ready_timeout: float = 8.0,
+    force: bool = False,
     store: Store | None = None,
 ) -> LaunchResult:
     """Start ``tunnel`` on ``port`` (or 'auto'), verify it, and record it."""
     store = store or Store()
     backend = backends.get(tunnel.type)
     key = secrets.resolve_secret(tunnel.psw)
+
+    # Engagement scope: refuse an expired tunnel unless explicitly forced.
+    if not force and expiry.is_expired(tunnel.expires):
+        raise LaunchError(
+            f"Tunnel '{tunnel.id}' expired on {tunnel.expires}; "
+            f"use --force to override if the date is wrong."
+        )
 
     # Pre-flight reachability (honours per-tunnel TLS/header/proxy options).
     probe_detail = "skipped"
