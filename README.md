@@ -23,6 +23,7 @@ python3 router.py doctor   # check which backend tools you have
 | `pc <id[,id2]> -- <cmd>` | run a command through a tunnel (or a chain) |
 | `conf <id[,id2]>` | write a proxychains config |
 | `watch <ids> [--interval N]` | keep tunnels up, restart dead ones |
+| `rotate <ids\|--tag T> [--strategy ...]` | one SOCKS port that rotates across a tunnel group |
 | `report [--format md\|csv]` | print the engagement audit log |
 | `teardown [--system-conf]` | stop everything and clean up |
 | `doctor` | check backend tools are installed |
@@ -99,6 +100,23 @@ root@node:~# python3 router.py watch web ssh1 --interval 30
 
 For SSH you can also pivot the connection itself with `options.jump` (ssh
 `ProxyJump`), so the tunnel is established through a bastion.
+
+**Rotation.** `rotate` exposes one local SOCKS5 port that spreads each incoming
+connection across a group of running tunnels, so a scan or a burst of requests
+exits through different pivots (vary the source, dodge per-source rate limits).
+
+```console
+# round-robin across every running tunnel tagged clientA, listen on :1090
+root@node:~# python3 router.py rotate --tag clientA --listen 127.0.0.1:1090
+
+# or name tunnels explicitly, picking a random exit per connection
+root@node:~# python3 router.py rotate web,ssh1 --strategy random
+root@node:~# proxychains4 -f <(echo "socks5 127.0.0.1 1090") nmap -sT 10.0.0.0/24
+```
+
+Rotation forwards through SOCKS5 upstreams (the local listeners this tool
+starts) and fails over to the next tunnel if one is down. Target names are
+resolved at the exit (remote DNS).
 
 The original flags (`--list`, `--proxy-id`, `--port`, `--killall`, `--proxychain`,
 `--clean`) still work as aliases. Note: `--proxychain` now writes a per-session
