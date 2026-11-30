@@ -23,7 +23,7 @@ python3 router.py doctor   # check which backend tools you have
 | `status [--json]` | show running tunnels |
 | `pc <id[,id2]> -- <cmd>` | run a command through a tunnel (or a chain) |
 | `conf <id[,id2]>` | write a proxychains config |
-| `watch <ids> [--interval N]` | keep tunnels up, restart dead ones |
+| `watch <ids> [--interval N] [--alert-url URL]` | keep tunnels up, restart dead ones, optionally alert a webhook |
 | `rotate <ids\|--tag T> [--strategy ...]` | one SOCKS port that rotates across a tunnel group |
 | `report [--format md\|csv]` | print the engagement audit log |
 | `teardown [--system-conf]` | stop everything and clean up |
@@ -97,6 +97,10 @@ root@node:~# python3 router.py pc a,b -- nmap -sT 10.10.0.0/24
 
 # keep a set of tunnels alive, restarting any that die (backoff per tunnel)
 root@node:~# python3 router.py watch web ssh1 --interval 30
+
+# alert a Slack-compatible webhook when a tunnel dies/restarts or expires
+root@node:~# python3 router.py watch web ssh1 --alert-url https://hooks.slack.com/services/XXX
+root@node:~# PROXY_ROUTER_ALERT_URL=https://hooks.slack.com/services/XXX python3 router.py watch web
 
 # a tunnel past its manifest `expires` date is refused (override with --force),
 # and `watch` auto-stops one that expires while running

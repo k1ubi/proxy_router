@@ -5,4 +5,4 @@ Plus: ligolo-ng, frp and WireGuard backends, group spin-up, --dry-run
 previews, and JSON output.
 """
 
-__version__ = "0.10.0"
+__version__ = "0.11.0"

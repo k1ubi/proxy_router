@@ -150,3 +150,53 @@ def test_watch_restarts_once(tmp_path, monkeypatch):
     monkeypatch.setattr(health.time, "sleep", lambda *_: None)
     health.watch(["web"], interval=0, store=store, iterations=1)
     assert calls == ["web"]
+
+
+def test_watch_alerts_webhook_on_restart(tmp_path, monkeypatch):
+    store = Store(tmp_path / "state.json")
+    web = Tunnel(id="web", type="Neo-ReGeorg", url="http://x", psw="k")
+    monkeypatch.setattr(health, "load_tunnels", lambda: [web])
+    monkeypatch.setattr(health, "launch", lambda *a, **k: None)
+    monkeypatch.setattr(health.time, "sleep", lambda *_: None)
+    posted = []
+    monkeypatch.setattr(health.notify, "post",
+                        lambda url, text, **kw: posted.append((url, text)) or True)
+    health.watch(["web"], interval=0, store=store, iterations=1,
+                 alert_url="https://hooks.example/abc")
+    assert posted and posted[0][0] == "https://hooks.example/abc"
+    assert "restarted" in posted[0][1] and "web" in posted[0][1]
+
+
+def test_watch_alerts_on_restart_failure(tmp_path, monkeypatch):
+    from proxyrouter.runner import LaunchError
+    store = Store(tmp_path / "state.json")
+    web = Tunnel(id="web", type="Neo-ReGeorg", url="http://x", psw="k")
+    monkeypatch.setattr(health, "load_tunnels", lambda: [web])
+
+    def boom(*a, **k):
+        raise LaunchError("backend exited")
+
+    monkeypatch.setattr(health, "launch", boom)
+    monkeypatch.setattr(health.time, "sleep", lambda *_: None)
+    posted = []
+    monkeypatch.setattr(health.notify, "post",
+                        lambda url, text, **kw: posted.append(text) or True)
+    health.watch(["web"], interval=0, store=store, iterations=1,
+                 alert_url="https://hooks.example/abc")
+    assert posted and "restart failed" in posted[0]
+
+
+def test_watch_no_alert_without_url(tmp_path, monkeypatch):
+    store = Store(tmp_path / "state.json")
+    web = Tunnel(id="web", type="Neo-ReGeorg", url="http://x", psw="k")
+    monkeypatch.setattr(health, "load_tunnels", lambda: [web])
+    monkeypatch.setattr(health, "launch", lambda *a, **k: None)
+    monkeypatch.setattr(health.time, "sleep", lambda *_: None)
+    monkeypatch.delenv("PROXY_ROUTER_ALERT_URL", raising=False)
+    posted = []
+    monkeypatch.setattr(health.notify, "post",
+                        lambda url, text, **kw: posted.append(url) or True)
+    health.watch(["web"], interval=0, store=store, iterations=1)
+    # With no webhook configured, any post() carries url=None (a no-op), so
+    # nothing is actually delivered.
+    assert all(url is None for url in posted)
