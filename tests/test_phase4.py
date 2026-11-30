@@ -75,6 +75,14 @@ def test_resolve_chain_unknown_part_raises(tmp_path):
         chainrun.resolve_chain("a,nope", store)
 
 
+def test_resolve_rejects_tun_tunnel(tmp_path):
+    store = Store(tmp_path / "state.json")
+    store.add(TunnelRecord("lig", "ligolo-ng", 11601, os.getpid(), 0, "/l", "c",
+                           host="0.0.0.0", proxy_type="tun"))
+    with pytest.raises(chainrun.ChainError, match="proxychains can't use"):
+        chainrun.resolve_specs("lig", store)
+
+
 def test_chain_conf_name(tmp_path, monkeypatch):
     monkeypatch.setenv("PROXY_ROUTER_HOME", str(tmp_path))
     store = Store(tmp_path / "state.json")

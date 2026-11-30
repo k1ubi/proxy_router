@@ -128,9 +128,45 @@ def test_upstream_launch_records_without_process(tmp_path, monkeypatch):
     assert store.records() == []
 
 
-# ---------- ligolo (deferred) ----------
+# ---------- ligolo ----------
 
-def test_ligolo_is_registered_but_unsupported():
-    with pytest.raises(BackendError, match="not yet a managed backend"):
-        backends.get("ligolo-ng").build_command(
-            Tunnel(id="l", type="ligolo-ng"), 8080, None)
+def _ligolo(**opts) -> Tunnel:
+    return Tunnel(id="l", type="ligolo-ng", options=opts)
+
+
+def test_ligolo_build_command_defaults():
+    cmd = backends.get("ligolo-ng").build_command(_ligolo(), 0, None)
+    assert cmd[0] == "ligolo-proxy"
+    assert "-laddr" in cmd and "0.0.0.0:11601" in cmd
+    assert "-selfcert" in cmd
+
+
+def test_ligolo_build_command_options():
+    t = _ligolo(proxy_bin="/opt/ligolo", listen="0.0.0.0:9000",
+                selfcert=False, agent_password="pw", extra=["-v"])
+    cmd = backends.get("ligolo-ng").build_command(t, 0, None)
+    assert cmd[0] == "/opt/ligolo"
+    assert "9000" in " ".join(cmd)
+    assert "-selfcert" not in cmd
+    assert "-agentpassword" in cmd and "pw" in cmd
+    assert "-v" in cmd
+
+
+def test_ligolo_proxy_spec_is_tun():
+    spec = backends.get("ligolo-ng").proxy_spec(_ligolo(listen="0.0.0.0:11601"), 0)
+    assert spec == ("tun", "0.0.0.0", 11601)
+
+
+def test_ligolo_does_not_allocate_local_port():
+    b = backends.get("ligolo-ng")
+    assert b.allocates_local_port is False
+    assert b.exposes_local_socks is False
+
+
+def test_ligolo_route_hints():
+    t = _ligolo(tun="ligolo", routes=["10.10.0.0/24", "192.168.1.0/24"])
+    hints = backends.get("ligolo-ng").route_hints(t)
+    assert hints == [
+        "sudo ip route add 10.10.0.0/24 dev ligolo",
+        "sudo ip route add 192.168.1.0/24 dev ligolo",
+    ]

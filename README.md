@@ -133,9 +133,13 @@ The `type` field picks a backend. Backend-specific settings go under `options`.
 | `ssh` | `ssh -D` dynamic SOCKS | host, user, ssh_port, identity |
 | `chisel` | `chisel client ... :socks` | server, fingerprint; psw = `--auth` |
 | `upstream` | a static SOCKS/HTTP proxy (no process) | host, port, proxy_type |
+| `ligolo-ng` | supervises the ligolo **proxy** (agent listener) | listen, selfcert, agent_password, tun, routes |
 
-`ligolo-ng` is recognised but not yet managed (it uses a TUN interface and an
-interactive proxy, which don't fit the SOCKS/proxychains model).
+`ligolo-ng` routes through a TUN interface, not a SOCKS port, so `up` manages the
+proxy process and readiness on the agent listener while `pc`/`conf`/`rotate`
+skip it. Starting the per-agent tunnel and adding routes stays a manual step in
+the ligolo session (it needs an attached session and usually root); `up` prints
+the `ip route add` hints from `options.routes` to make that quick.
 
 **`// manifest`**
 

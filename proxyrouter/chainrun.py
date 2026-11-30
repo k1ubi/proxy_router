@@ -29,6 +29,9 @@ def _find_proxychains() -> str:
     )
 
 
+_PROXYCHAINS_TYPES = {"socks4", "socks5", "http"}
+
+
 def resolve_specs(selector: str, store: Store | None = None) -> list[tuple[str, str, int]]:
     """The single proxy spec for one selector (tunnel id or port).
 
@@ -44,6 +47,12 @@ def resolve_specs(selector: str, store: Store | None = None) -> list[tuple[str, 
             f"No running tunnel matches '{selector}'. Start one with 'up' first."
         )
     record = max(matches, key=lambda r: r.started_at)
+    if record.proxy_type not in _PROXYCHAINS_TYPES:
+        raise ChainError(
+            f"Tunnel '{selector}' is a {record.proxy_type} tunnel, which "
+            "proxychains can't use (ligolo routes via TUN and the host routing "
+            "table, not a proxy)."
+        )
     return [(record.proxy_type, record.host, record.port)]
 
 

@@ -41,5 +41,17 @@
             "port": 1080,
             "proxy_type": "socks5"
         }
+    },
+    {
+        "id": "deep",
+        "type": "ligolo-ng",
+        "psw": "env:LIGOLO_AGENT_PW",
+        "tags": ["example"],
+        "options": {
+            "listen": "0.0.0.0:11601",
+            "selfcert": true,
+            "tun": "ligolo",
+            "routes": ["10.10.0.0/24"]
+        }
     }
 ]
