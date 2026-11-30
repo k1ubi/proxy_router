@@ -12,7 +12,7 @@ import subprocess
 import time
 from dataclasses import dataclass
 
-from . import backends, expiry, paths, ports, secrets
+from . import audit, backends, expiry, paths, ports, secrets
 from .manifest import Tunnel
 from .state import Store, TunnelRecord
 
@@ -75,6 +75,9 @@ def launch(
             host=host, proxy_type=proxy_type,
         )
         store.add(record)
+        audit.log_event("up", tunnel_id=tunnel.id, backend=backend.name,
+                        host=host, port=remote_port, tags=tunnel.tags,
+                        detail="static upstream")
         return LaunchResult(record=record, ready=True, probe_detail=probe_detail)
 
     # Resolve the local port (auto picks a free one from the default range).
@@ -141,4 +144,7 @@ def launch(
         proxy_type=proxy_type,
     )
     store.add(record)
+    audit.log_event("up", tunnel_id=tunnel.id, backend=backend.name,
+                    host=host, port=port, tags=tunnel.tags,
+                    detail=f"probe: {probe_detail}")
     return LaunchResult(record=record, ready=ready, probe_detail=probe_detail)

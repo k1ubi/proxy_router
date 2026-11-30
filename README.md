@@ -1,9 +1,31 @@
 ```
 0xkyubi@lab:~/proxy_router $ whoami
 ──────────────────────────────────────────────────────────────────
-CLI that collapses Neo-reGeorg tunnels into one manifest.
-list, route, kill — no more hunting through terminal history.
+CLI that collapses pivot tunnels into one manifest.
+up, route, chain, kill — no more hunting through terminal history.
 ```
+
+**`// install`**
+
+```console
+pip install .        # gives a `proxy-router` command (or run `python3 router.py`)
+python3 router.py doctor   # check which backend tools you have
+```
+
+**`// commands`**
+
+| command | does |
+| --- | --- |
+| `list` | show tunnels in the manifest |
+| `up <id> [-p PORT] [--proxychain] [--force]` | start a tunnel (auto port by default) |
+| `down <id\|port\|all>` | stop tunnels this tool started |
+| `status` | show running tunnels |
+| `pc <id[,id2]> -- <cmd>` | run a command through a tunnel (or a chain) |
+| `conf <id[,id2]>` | write a proxychains config |
+| `watch <ids> [--interval N]` | keep tunnels up, restart dead ones |
+| `report [--format md\|csv]` | print the engagement audit log |
+| `teardown [--system-conf]` | stop everything and clean up |
+| `doctor` | check backend tools are installed |
 
 **`// topology`**
 
