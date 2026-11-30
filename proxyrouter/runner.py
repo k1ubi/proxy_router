@@ -38,6 +38,22 @@ def _tail(path, lines: int = 15) -> str:
         return "(no log output captured)"
 
 
+def preview(tunnel: Tunnel) -> str:
+    """The masked command (or a description) ``up`` would run, without launching."""
+    backend = backends.get(tunnel.type)
+    if not backend.spawns_process:
+        proxy_type, host, remote_port = backend.proxy_spec(tunnel, 0)
+        return f"(static {proxy_type} upstream {host}:{remote_port}; nothing spawned)"
+    try:
+        key = secrets.resolve_secret(tunnel.psw)
+    except Exception:
+        key = None
+    port = (backend.proxy_spec(tunnel, 0)[2]
+            if not backend.allocates_local_port else 0)
+    command = backend.build_command(tunnel, port or 8080, key)
+    return secrets.masked_command(command, key)
+
+
 def _stop_existing(store: Store, tunnel_id: str) -> None:
     """Stop and drop any current record(s) for ``tunnel_id`` (exact id match)."""
     for stale in store.records():
@@ -83,6 +99,7 @@ def launch(
             pid=0, started_at=time.time(), log_path="", cmd0="",
             host=host, proxy_type=proxy_type,
         )
+        _stop_existing(store, tunnel.id)  # don't stack duplicate records
         store.add(record)
         audit.log_event("up", tunnel_id=tunnel.id, backend=backend.name,
                         host=host, port=remote_port, tags=tunnel.tags,

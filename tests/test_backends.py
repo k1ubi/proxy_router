@@ -128,6 +128,17 @@ def test_upstream_launch_records_without_process(tmp_path, monkeypatch):
     assert store.records() == []
 
 
+def test_upstream_relaunch_does_not_duplicate_record(tmp_path, monkeypatch):
+    monkeypatch.setenv("PROXY_ROUTER_HOME", str(tmp_path))
+    store = Store(tmp_path / "state.json")
+    t = Tunnel(id="u", type="upstream",
+               options={"host": "10.0.0.5", "port": 1080, "proxy_type": "socks5"})
+    runner.launch(t, "auto", check=False, store=store)
+    runner.launch(t, "auto", check=False, store=store)
+    recs = store.records()
+    assert len(recs) == 1  # re-up replaces, never stacks a duplicate
+
+
 # ---------- ligolo ----------
 
 def _ligolo(**opts) -> Tunnel:

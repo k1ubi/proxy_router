@@ -14,12 +14,13 @@ The old in-place system edit is still available, hardened, behind
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 
-from . import audit, chainrun, health, ops, ports, proxychains, rotation
+from . import audit, chainrun, health, ops, ports, proxychains, rotation, runner
 from .backends.base import BackendError
 from .chainrun import ChainError
-from .manifest import ManifestError, load_tunnels, select_tunnel
+from .manifest import ManifestError, load_tunnels
 from .runner import LaunchError, launch
 from .secrets import SecretError
 from .state import Store
@@ -41,12 +42,18 @@ def _fmt_uptime(seconds: float) -> str:
     return f"{s}s"
 
 
-def do_list() -> int:
+def do_list(as_json: bool = False) -> int:
     try:
         tunnels = load_tunnels()
     except ManifestError as exc:
         print(f"[ERROR] {exc}")
         return 1
+    if as_json:
+        print(json.dumps([
+            {"id": t.id, "type": t.type, "country": t.country, "tags": t.tags}
+            for t in tunnels
+        ], indent=2))
+        return 0
     if not tunnels:
         print("(manifest is empty)")
         return 0
@@ -56,22 +63,30 @@ def do_list() -> int:
     return 0
 
 
-def do_status(store: Store) -> int:
+def _record_state(r) -> str:
+    if r.pid == 0:
+        return "static"
+    return "ready" if ports.is_listening(r.port) else "starting/stale"
+
+
+def do_status(store: Store, as_json: bool = False) -> int:
     records = store.prune_dead()
+    if as_json:
+        print(json.dumps([
+            {"id": r.tunnel_id, "backend": r.backend, "host": r.host,
+             "port": r.port, "proxy_type": r.proxy_type, "pid": r.pid,
+             "uptime_s": int(r.uptime()), "state": _record_state(r)}
+            for r in records
+        ], indent=2))
+        return 0
     if not records:
         print("No active tunnels.")
         return 0
     print(f"{'ID':<10} {'BACKEND':<14} {'PORT':<6} {'PID':<8} {'UP':<8} STATE")
     for r in records:
-        if r.pid == 0:
-            state = "static"
-        elif ports.is_listening(r.port):
-            state = "ready"
-        else:
-            state = "starting/stale"
         print(
             f"{r.tunnel_id:<10} {r.backend:<14} {r.port:<6} {r.pid:<8} "
-            f"{_fmt_uptime(r.uptime()):<8} {state}"
+            f"{_fmt_uptime(r.uptime()):<8} {_record_state(r)}"
         )
     return 0
 
@@ -83,22 +98,72 @@ def _print_session_conf_hint(port: int, selector: str) -> None:
     print(f"          Or:              router.py pc {selector} -- <command>")
 
 
-def do_up(tunnel_id: str, port, *, check: bool, proxychain: bool,
-          system_conf: bool, force: bool, store: Store) -> int:
+def _resolve_up_targets(tunnel_id, tag, all_):
+    """Return the list of tunnels `up` should act on, or (None, error-rc)."""
     try:
-        tunnel = select_tunnel(tunnel_id)
+        tunnels = load_tunnels()
     except ManifestError as exc:
         print(f"[ERROR] {exc}")
-        return 1
-    if tunnel is None:
-        print(f"[ERROR] Proxy ID '{tunnel_id}' is not in the manifest.")
-        return 1
+        return None, 1
+    by_id = {t.id: t for t in tunnels}
+    if all_:
+        return tunnels, 0
+    if tag:
+        group = [t for t in tunnels if tag in t.tags]
+        if not group:
+            print(f"[ERROR] No tunnels tagged '{tag}'.")
+            return None, 1
+        return group, 0
+    if tunnel_id:
+        t = by_id.get(tunnel_id)
+        if t is None:
+            print(f"[ERROR] Proxy ID '{tunnel_id}' is not in the manifest.")
+            return None, 1
+        return [t], 0
+    print("[ERROR] Give a tunnel id, --tag, or --all.")
+    return None, 1
+
+
+def do_up(tunnel_id, port, *, check: bool, proxychain: bool, system_conf: bool,
+          force: bool, store: Store, tag=None, all_=False, dry_run=False) -> int:
+    targets, rc = _resolve_up_targets(tunnel_id, tag, all_)
+    if targets is None:
+        return rc
+
+    if dry_run:
+        for t in targets:
+            try:
+                print(f"{t.id}: {runner.preview(t)}")
+            except (BackendError, ValueError) as exc:
+                print(f"{t.id}: [ERROR] {exc}")
+        return 0
+
+    group = len(targets) > 1 or bool(tag) or all_
+    failures = 0
+    for t in targets:
+        # In group mode each tunnel auto-picks its port; a single `up` honours -p.
+        tport = "auto" if group else port
+        failures += _up_one(t, tport, check=check, proxychain=proxychain,
+                            system_conf=system_conf, force=force, store=store,
+                            quiet=group)
+    if group:
+        print(f"[INFO] Brought up {len(targets) - failures}/{len(targets)} tunnel(s).")
+        return 1 if failures == len(targets) else 0
+    return failures  # single tunnel: 0 ok, 1 failed
+
+
+def _up_one(tunnel, port, *, check: bool, proxychain: bool, system_conf: bool,
+            force: bool, store: Store, quiet: bool = False) -> int:
     try:
         result = launch(tunnel, port, check=check, force=force, store=store)
     except (LaunchError, BackendError, SecretError, ValueError) as exc:
-        print(f"[ERROR] {exc}")
+        print(f"[ERROR] {tunnel.id}: {exc}")
         return 1
     r = result.record
+    if quiet:
+        where = f"{r.host}:{r.port}" if r.pid else f"{r.proxy_type}://{r.host}:{r.port}"
+        print(f"[OK] {r.tunnel_id} -> {where}")
+        return 0
     if r.pid == 0:  # static upstream
         print(f"[SUCCESS] Upstream '{r.tunnel_id}' registered: "
               f"{r.proxy_type}://{r.host}:{r.port}")
@@ -272,14 +337,19 @@ def _run_subcommands(argv: list[str]) -> int:
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    sub.add_parser("list", help="Show tunnels defined in the manifest.")
+    p_list = sub.add_parser("list", help="Show tunnels defined in the manifest.")
+    p_list.add_argument("--json", action="store_true", help="Output JSON.")
 
-    p_up = sub.add_parser("up", help="Start a tunnel.")
-    p_up.add_argument("id", help="Tunnel ID from the manifest.")
+    p_up = sub.add_parser("up", help="Start a tunnel, a tagged group, or all.")
+    p_up.add_argument("id", nargs="?", help="Tunnel ID from the manifest.")
+    p_up.add_argument("--tag", help="Start every tunnel with this tag.")
+    p_up.add_argument("--all", action="store_true", help="Start every tunnel.")
     p_up.add_argument("-p", "--port", default="auto",
-                      help="Local port, or 'auto' (default).")
+                      help="Local port, or 'auto' (default). Single tunnel only.")
     p_up.add_argument("--no-check", action="store_true",
                       help="Skip the pre-flight reachability probe.")
+    p_up.add_argument("--dry-run", action="store_true",
+                      help="Print the command(s) that would run, without launching.")
     p_up.add_argument("--proxychain", action="store_true",
                       help="Write a safe per-session proxychains config.")
     p_up.add_argument("--system-conf", action="store_true",
@@ -290,7 +360,8 @@ def _run_subcommands(argv: list[str]) -> int:
     p_down = sub.add_parser("down", help="Stop a tunnel by id, port, or 'all'.")
     p_down.add_argument("selector", help="Tunnel id, port, or 'all'.")
 
-    sub.add_parser("status", help="Show running tunnels this tool started.")
+    p_status = sub.add_parser("status", help="Show running tunnels this tool started.")
+    p_status.add_argument("--json", action="store_true", help="Output JSON.")
 
     p_conf = sub.add_parser("conf", help="Write a proxychains config for a tunnel.")
     p_conf.add_argument("selector", help="Tunnel id or port of a running tunnel.")
@@ -331,13 +402,14 @@ def _run_subcommands(argv: list[str]) -> int:
     store = Store()
 
     if args.command == "list":
-        return do_list()
+        return do_list(args.json)
     if args.command == "status":
-        return do_status(store)
+        return do_status(store, args.json)
     if args.command == "up":
         return do_up(args.id, args.port, check=not args.no_check,
                      proxychain=args.proxychain, system_conf=args.system_conf,
-                     force=args.force, store=store)
+                     force=args.force, store=store, tag=args.tag, all_=args.all,
+                     dry_run=args.dry_run)
     if args.command == "down":
         return do_down(args.selector, store)
     if args.command == "conf":
