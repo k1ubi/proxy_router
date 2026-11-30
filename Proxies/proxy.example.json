@@ -53,5 +53,15 @@
             "tun": "ligolo",
             "routes": ["10.10.0.0/24"]
         }
+    },
+    {
+        "id": "relay",
+        "type": "frp",
+        "tags": ["example"],
+        "options": {
+            "config": "~/.proxy_router/frpc-relay.toml",
+            "bind_port": 10800,
+            "bind_addr": "127.0.0.1"
+        }
     }
 ]

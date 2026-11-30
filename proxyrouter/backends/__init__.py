@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from .base import Backend, BackendError
 from .chisel import ChiselBackend
+from .frp import FrpBackend
 from .ligolo import LigoloBackend
 from .neoreg import NeoReGeorgBackend
 from .ssh import SSHBackend
@@ -34,6 +35,7 @@ register(SSHBackend())
 register(ChiselBackend())
 register(UpstreamBackend())
 register(LigoloBackend())
+register(FrpBackend())
 
 
 def available() -> list[str]:
