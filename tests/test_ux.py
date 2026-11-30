@@ -96,12 +96,13 @@ def test_list_json(tmp_path, monkeypatch, capsys):
     assert ids == {"a", "b", "c"}
 
 
-def test_preview_for_ssh_masks_key(tmp_path, monkeypatch):
+def test_preview_for_ssh_keeps_password_off_the_command(tmp_path, monkeypatch):
     t = Tunnel(id="s", type="ssh", psw="secretpw",
                options={"host": "h", "user": "u"})
-    # sshpass present so the key is placed on the command, then masked
+    # sshpass present: the password goes via the SSHPASS env (sshpass -e), so
+    # it never appears on the command line the preview would show.
     monkeypatch.setattr("proxyrouter.backends.ssh.shutil.which",
                         lambda name: "/usr/bin/sshpass")
     preview = runner.preview(t)
     assert "secretpw" not in preview
-    assert "***" in preview
+    assert "sshpass" in preview and "-e" in preview
