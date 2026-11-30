@@ -1,0 +1,142 @@
+Metadata-Version: 2.4
+Name: proxy-router
+Version: 0.6.0
+Summary: A small pivot/tunnel manager for authorized offensive engagements.
+Author: k1ubi
+License: MIT
+Requires-Python: >=3.9
+Description-Content-Type: text/markdown
+License-File: LICENSE
+Requires-Dist: requests>=2.28
+Requires-Dist: psutil>=5.9
+Provides-Extra: dev
+Requires-Dist: pytest>=7; extra == "dev"
+Requires-Dist: ruff>=0.1; extra == "dev"
+Dynamic: license-file
+
+```
+0xkyubi@lab:~/proxy_router $ whoami
+──────────────────────────────────────────────────────────────────
+CLI that collapses Neo-reGeorg tunnels into one manifest.
+list, route, kill — no more hunting through terminal history.
+```
+
+**`// topology`**
+
+```
+   [ operator ]
+        │
+        │  proxychains4  (socks5 :: 127.0.0.1:<PORT>)
+        ▼
+ ┌────────────────┐              reads               ┌───────────────────────┐
+ │   router.py    │ ─────────────────────────────────▶│  Proxies/proxy.json   │
+ │  (this repo)   │                                    │  id · country · url  │
+ └───────┬────────┘                                    └───────────────────────┘
+         │ spawns
+         ▼
+ ┌────────────────┐        encrypted tunnel        ┌──────────────────────────┐
+ │  Neo-reGeorg   │ ═══════════════════════════════▶│   target webshell        │
+ │  (neoreg.py)   │◀═══════════════════════════════ │   e.g. /tunnel.php       │
+ └────────────────┘                                  └──────────────────────────┘
+```
+
+**`// usage`**
+
+```console
+root@node:~/proxy_router# python3 router.py list
+ID: 1, Type: Neo-ReGeorg, Country: Local [example]
+
+root@node:~/proxy_router# python3 router.py up 1 --port 8080
+Executing: python3 Neo-reGeorg/neoreg.py -k *** -u http://127.0.0.1/tunnel.php -p 8080 --skip
+[SUCCESS] Tunnel '1' up on 127.0.0.1:8080 (pid 4120, probe: HTTP 200)
+          Logs: ~/.proxy_router/logs/1-8080.log
+
+root@node:~/proxy_router# python3 router.py up 1            # auto-picks a free port
+
+root@node:~/proxy_router# python3 router.py status
+ID         BACKEND        PORT   PID      UP       STATE
+1          Neo-ReGeorg    8080   4120     2m13s    ready
+
+root@node:~/proxy_router# python3 router.py pc 1 -- curl https://target.internal
+[INFO] Routing through 127.0.0.1:8080 via ~/.proxy_router/proxychains-1.conf
+...
+
+root@node:~/proxy_router# python3 router.py conf 1     # just write the config, run it yourself
+[SUCCESS] Wrote proxychains config for 127.0.0.1:8080: ~/.proxy_router/proxychains-1.conf
+          proxychains4 -f ~/.proxy_router/proxychains-1.conf <command>
+
+root@node:~/proxy_router# python3 router.py down 1     # stop one tunnel (by id or port)
+[INFO] Stopped 1 tunnel(s) matching '1'.
+
+root@node:~/proxy_router# python3 router.py down all    # stop only tunnels this tool started
+[INFO] Stopped 1 tunnel(s).
+```
+
+**Proxychains.** The safe default is a per-session config file under
+`~/.proxy_router/` — `pc <id> -- <cmd>` runs a command through a tunnel, and
+`conf <id>` just writes the config. Editing `/etc/proxychains4.conf` in place is
+opt-in behind `--system-conf` (or the `--clean` flag to remove entries); it now
+makes a backup, writes atomically, and inserts under `[ProxyList]`.
+
+**Multi-hop, expiry and health.**
+
+```console
+# chain operator traffic through several tunnels, in order (a -> b -> target)
+root@node:~# python3 router.py pc a,b -- nmap -sT 10.10.0.0/24
+
+# keep a set of tunnels alive, restarting any that die (backoff per tunnel)
+root@node:~# python3 router.py watch web ssh1 --interval 30
+
+# a tunnel past its manifest `expires` date is refused (override with --force),
+# and `watch` auto-stops one that expires while running
+```
+
+For SSH you can also pivot the connection itself with `options.jump` (ssh
+`ProxyJump`), so the tunnel is established through a bastion.
+
+The original flags (`--list`, `--proxy-id`, `--port`, `--killall`, `--proxychain`,
+`--clean`) still work as aliases. Note: `--proxychain` now writes a per-session
+config instead of editing the system file; use `--system-conf` for the old
+behaviour.
+
+**`// backends`**
+
+The `type` field picks a backend. Backend-specific settings go under `options`.
+
+| type | what it runs | key `options` |
+| --- | --- | --- |
+| `Neo-ReGeorg` | `neoreg.py` webshell tunnel | url, psw |
+| `ssh` | `ssh -D` dynamic SOCKS | host, user, ssh_port, identity |
+| `chisel` | `chisel client ... :socks` | server, fingerprint; psw = `--auth` |
+| `upstream` | a static SOCKS/HTTP proxy (no process) | host, port, proxy_type |
+
+`ligolo-ng` is recognised but not yet managed (it uses a TUN interface and an
+interactive proxy, which don't fit the SOCKS/proxychains model).
+
+**`// manifest`**
+
+Copy `Proxies/proxy.example.json` to `Proxies/proxy.json` and keep the real file
+out of git. Secrets can be read from the environment with `env:NAME`, so the key
+never lives in the manifest:
+
+```json
+{
+    "id": "1",
+    "country": "Local",
+    "url": "http://127.0.0.1/tunnel.php",
+    "psw": "env:TUNNEL1_KEY",
+    "type": "Neo-ReGeorg",
+    "verify": true,
+    "user_agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36",
+    "tags": ["example"]
+}
+```
+
+Paths are resolved independently of the working directory. Override with
+`PROXY_ROUTER_MANIFEST`, `PROXY_ROUTER_HOME` and `PROXY_ROUTER_NEOREG`.
+
+> built for authorized penetration tests, CTFs, and red-team engagements you have explicit permission to run.
+
+---
+
+`.: . . : <[ end of transmission ]> : . :.`
