@@ -230,13 +230,14 @@ def do_pc(selector: str, command: list[str], store: Store) -> int:
         return 1
 
 
-def do_watch(ids: list[str], interval: float, store: Store) -> int:
+def do_watch(ids: list[str], interval: float, store: Store,
+             alert_url: str | None = None) -> int:
     try:
         load_tunnels()  # fail fast on a broken manifest
     except ManifestError as exc:
         print(f"[ERROR] {exc}")
         return 1
-    health.watch(ids, interval=interval, store=store)
+    health.watch(ids, interval=interval, store=store, alert_url=alert_url)
     return 0
 
 
@@ -377,6 +378,9 @@ def _run_subcommands(argv: list[str]) -> int:
     p_watch.add_argument("ids", nargs="+", help="Tunnel ids to keep up.")
     p_watch.add_argument("--interval", type=float, default=30.0,
                          help="Seconds between checks (default 30).")
+    p_watch.add_argument("--alert-url", default=None,
+                         help="Slack-compatible webhook for restart/expiry alerts "
+                              "(or set PROXY_ROUTER_ALERT_URL).")
 
     p_report = sub.add_parser("report", help="Print the engagement audit log.")
     p_report.add_argument("--format", choices=["md", "csv"], default="md",
@@ -420,7 +424,7 @@ def _run_subcommands(argv: list[str]) -> int:
             command = command[1:]
         return do_pc(args.selector, command, store)
     if args.command == "watch":
-        return do_watch(args.ids, args.interval, store)
+        return do_watch(args.ids, args.interval, store, alert_url=args.alert_url)
     if args.command == "report":
         return do_report(args.format)
     if args.command == "teardown":

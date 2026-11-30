@@ -13,7 +13,7 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass, field
 
-from . import backends, expiry, ports
+from . import backends, expiry, notify, ports
 from .manifest import Tunnel, load_tunnels
 from .runner import LaunchError, launch
 from .state import Store
@@ -74,16 +74,22 @@ def plan_tick(desired: list[str], tunnels_by_id: dict[str, Tunnel],
 
 def watch(desired: list[str], *, interval: float = 30.0,
           max_backoff: float = 300.0, store: Store | None = None,
-          iterations: int | None = None) -> None:
+          iterations: int | None = None, alert_url: str | None = None) -> None:
     """Loop: restart dead desired tunnels, stop expired ones.
 
     ``iterations`` bounds the loop (used by tests); None runs until interrupted.
+    If ``alert_url`` (or ``PROXY_ROUTER_ALERT_URL``) is set, a Slack-compatible
+    webhook is notified when a tunnel is restarted, fails to restart, or is
+    stopped for expiry — so an unattended watch isn't silent about trouble.
     """
     store = store or Store()
+    url = notify.alert_url(alert_url)
     backoff: dict[str, float] = {}
     next_try: dict[str, float] = {}
     count = 0
     print(f"[INFO] Watching {', '.join(desired)} every {interval:g}s. Ctrl-C to stop.")
+    if url:
+        print("[INFO] Restart/expiry alerts will be sent to the configured webhook.")
     try:
         while iterations is None or count < iterations:
             count += 1
@@ -94,6 +100,7 @@ def watch(desired: list[str], *, interval: float = 30.0,
                 for rec in store.find(tid):
                     store.stop(rec)
                 print(f"[INFO] Stopped expired tunnel '{tid}'.")
+                notify.post(url, f"proxy-router: tunnel '{tid}' stopped (expired).")
 
             now = time.monotonic()
             for tid in plan.restart:
@@ -105,6 +112,8 @@ def watch(desired: list[str], *, interval: float = 30.0,
                 try:
                     launch(tunnel, "auto", check=False, store=store)
                     print(f"[INFO] Restarted tunnel '{tid}'.")
+                    notify.post(url, f"proxy-router: tunnel '{tid}' was down and "
+                                     "has been restarted.")
                     backoff.pop(tid, None)
                     next_try.pop(tid, None)
                 except LaunchError as exc:
@@ -114,6 +123,8 @@ def watch(desired: list[str], *, interval: float = 30.0,
                     next_try[tid] = now + delay
                     print(f"[WARN] Restart of '{tid}' failed ({exc}); "
                           f"retry in {delay:g}s.")
+                    notify.post(url, f"proxy-router: tunnel '{tid}' is down and the "
+                                     f"restart failed ({exc}); retrying in {delay:g}s.")
 
             if iterations is None or count < iterations:
                 time.sleep(interval)
