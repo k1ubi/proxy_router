@@ -8,6 +8,7 @@ success so the tunnel can be listed, stopped individually and reported on.
 
 from __future__ import annotations
 
+import os
 import subprocess
 import time
 from dataclasses import dataclass, field
@@ -130,11 +131,14 @@ def launch(
     except OSError as exc:
         raise LaunchError(f"Cannot open log file {log_path}: {exc}") from exc
 
+    extra_env = backend.spawn_env(tunnel, key)
+    proc_env = {**os.environ, **extra_env} if extra_env else None
+
     with logfile:
         try:
             proc = subprocess.Popen(
                 command, stdin=subprocess.DEVNULL, stdout=logfile,
-                stderr=subprocess.STDOUT, close_fds=True
+                stderr=subprocess.STDOUT, close_fds=True, env=proc_env,
             )
         except (OSError, subprocess.SubprocessError) as exc:
             raise LaunchError(f"Failed to start backend: {exc}") from exc
