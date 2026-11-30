@@ -45,7 +45,9 @@ class SSHBackend(Backend):
                     f"ssh tunnel '{tunnel.id}' has a password but sshpass is not "
                     "installed; use a key via options.identity instead."
                 )
-            cmd += [sshpass, "-p", key]
+            # -e reads the password from the SSHPASS env var (see spawn_env),
+            # so it never lands in argv and is not visible in `ps`.
+            cmd += [sshpass, "-e"]
 
         cmd += [
             "ssh",
@@ -64,3 +66,8 @@ class SSHBackend(Backend):
             cmd += [str(x) for x in extra]
         cmd.append(target)
         return cmd
+
+    def spawn_env(self, tunnel: "Tunnel", key: str | None) -> dict[str, str] | None:
+        # Hand the password to sshpass via SSHPASS (used with -e), keeping it
+        # out of argv so it can't be read from `ps`.
+        return {"SSHPASS": key} if key else None

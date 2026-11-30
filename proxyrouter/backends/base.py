@@ -47,6 +47,15 @@ class Backend:
     def build_command(self, tunnel: "Tunnel", port: int, key: str | None) -> list[str]:
         raise NotImplementedError
 
+    def spawn_env(self, tunnel: "Tunnel", key: str | None) -> dict[str, str] | None:
+        """Extra environment for the spawned process, or None.
+
+        Use this to pass a secret to a backend that can read it from the
+        environment, so it never appears in the process's argv (and thus never
+        in ``ps``). The runner merges this over the current environment.
+        """
+        return None
+
     def probe(self, tunnel: "Tunnel") -> ProbeResult:
         return ProbeResult(True, "probe not implemented for this backend")
 
