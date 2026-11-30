@@ -139,6 +139,7 @@ The `type` field picks a backend. Backend-specific settings go under `options`.
 | `upstream` | a static SOCKS/HTTP proxy (no process) | host, port, proxy_type |
 | `ligolo-ng` | supervises the ligolo **proxy** (agent listener) | listen, selfcert, agent_password, tun, routes |
 | `frp` | supervises an `frpc` SOCKS visitor over a relay | config, bind_port, bind_addr |
+| `wireguard` | brings a WireGuard interface up/down via `wg-quick` | config, interface, routes |
 
 `ligolo-ng` routes through a TUN interface, not a SOCKS port, so `up` manages the
 proxy process and readiness on the agent listener while `pc`/`conf`/`rotate`
@@ -152,6 +153,13 @@ a local port. This backend supervises the visitor and verifies that local SOCKS
 port, so `pc`/`conf`/`rotate` drive it like any other SOCKS tunnel. frp's config
 holds its own secrets (the `stcp` key) and is version-specific, so you supply the
 visitor config via `options.config` and name its `options.bind_port`.
+
+`wireguard` is a VPN, routing through a TUN interface and the host routing table
+(via the peer's `AllowedIPs`), not a SOCKS port — so like `ligolo-ng` it is a
+`tun` endpoint that `pc`/`conf`/`rotate` skip. There's no process to supervise:
+`up` runs `wg-quick up <config>` and records the matching `wg-quick down` so
+`down`/`teardown` deactivate the interface cleanly. `wg-quick` usually needs
+root. `up --dry-run` prints the exact `wg-quick up` it would run.
 
 **`// manifest`**
 
