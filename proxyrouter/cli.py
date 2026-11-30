@@ -16,7 +16,7 @@ from __future__ import annotations
 import argparse
 import sys
 
-from . import chainrun, health, ports, proxychains
+from . import audit, chainrun, health, ops, ports, proxychains
 from .backends.base import BackendError
 from .chainrun import ChainError
 from .manifest import ManifestError, load_tunnels, select_tunnel
@@ -24,7 +24,8 @@ from .runner import LaunchError, launch
 from .secrets import SecretError
 from .state import Store
 
-SUBCOMMANDS = {"list", "up", "down", "status", "conf", "pc", "watch"}
+SUBCOMMANDS = {"list", "up", "down", "status", "conf", "pc", "watch",
+               "report", "teardown", "doctor"}
 
 
 # ---------- shared actions ----------
@@ -123,6 +124,8 @@ def do_down(selector: str, store: Store) -> int:
             return 0
         for r in records:
             store.stop(r)
+            audit.log_event("down", tunnel_id=r.tunnel_id, backend=r.backend,
+                            host=r.host, port=r.port)
         print(f"[INFO] Stopped {len(records)} tunnel(s).")
         return 0
     matches = store.find(selector)
@@ -131,6 +134,8 @@ def do_down(selector: str, store: Store) -> int:
         return 1
     for r in matches:
         store.stop(r)
+        audit.log_event("down", tunnel_id=r.tunnel_id, backend=r.backend,
+                        host=r.host, port=r.port)
     print(f"[INFO] Stopped {len(matches)} tunnel(s) matching '{selector}'.")
     return 0
 
@@ -162,6 +167,34 @@ def do_watch(ids: list[str], interval: float, store: Store) -> int:
         print(f"[ERROR] {exc}")
         return 1
     health.watch(ids, interval=interval, store=store)
+    return 0
+
+
+def do_report(fmt: str) -> int:
+    print(audit.render(fmt), end="")
+    return 0
+
+
+def do_teardown(system: bool, store: Store) -> int:
+    result = ops.teardown(store, system=system)
+    print(f"[INFO] Stopped {result.stopped} tunnel(s); "
+          f"removed {len(result.removed_configs)} config file(s)"
+          f"{'; cleaned system config' if result.cleaned_system else ''}.")
+    return 0
+
+
+def do_doctor() -> int:
+    rows = ops.doctor()
+    print(f"{'TOOL':<14} {'STATUS':<10} NEEDED BY")
+    missing = 0
+    for r in rows:
+        status = "ok" if r.path else "MISSING"
+        if not r.path:
+            missing += 1
+        print(f"{r.tool:<14} {status:<10} {r.needed_by}")
+    if missing:
+        print(f"\n{missing} tool(s) missing. Backends needing them won't work "
+              "until installed.")
     return 0
 
 
@@ -251,6 +284,16 @@ def _run_subcommands(argv: list[str]) -> int:
     p_watch.add_argument("--interval", type=float, default=30.0,
                          help="Seconds between checks (default 30).")
 
+    p_report = sub.add_parser("report", help="Print the engagement audit log.")
+    p_report.add_argument("--format", choices=["md", "csv"], default="md",
+                          help="Output format (default md).")
+
+    p_teardown = sub.add_parser("teardown", help="Stop all tunnels and clean up.")
+    p_teardown.add_argument("--system-conf", action="store_true",
+                            help="Also clean /etc/proxychains4.conf entries.")
+
+    sub.add_parser("doctor", help="Check which backend tools are installed.")
+
     args = parser.parse_args(argv)
     store = Store()
 
@@ -273,6 +316,12 @@ def _run_subcommands(argv: list[str]) -> int:
         return do_pc(args.selector, command, store)
     if args.command == "watch":
         return do_watch(args.ids, args.interval, store)
+    if args.command == "report":
+        return do_report(args.format)
+    if args.command == "teardown":
+        return do_teardown(args.system_conf, store)
+    if args.command == "doctor":
+        return do_doctor()
     return 2
 
 
