@@ -78,7 +78,11 @@ def load_tunnels(path: Path | None = None) -> list[Tunnel]:
     try:
         raw = json.loads(Path(path).read_text(encoding="utf-8"))
     except FileNotFoundError as exc:
-        raise ManifestError(f"Manifest not found: {path}") from exc
+        example = Path(path).with_name("proxy.example.json")
+        hint = ""
+        if example.exists():
+            hint = f" Copy {example.name} to {Path(path).name} to get started."
+        raise ManifestError(f"Manifest not found: {path}.{hint}") from exc
     except json.JSONDecodeError as exc:
         raise ManifestError(f"Manifest is not valid JSON ({path}): {exc}") from exc
 

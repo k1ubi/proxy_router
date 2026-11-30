@@ -36,12 +36,18 @@ Executing: python3 Neo-reGeorg/neoreg.py -k *** -u http://127.0.0.1/tunnel.php -
           Logs: ~/.proxy_router/logs/1-8080.log
 
 root@node:~/proxy_router# python3 router.py up 1            # auto-picks a free port
-root@node:~/proxy_router# python3 router.py up 1 --proxychain
-[SUCCESS] Added proxy to /etc/proxychains4.conf: socks5 127.0.0.1 8080 #router_tunnel
 
 root@node:~/proxy_router# python3 router.py status
 ID         BACKEND        PORT   PID      UP       STATE
 1          Neo-ReGeorg    8080   4120     2m13s    ready
+
+root@node:~/proxy_router# python3 router.py pc 1 -- curl https://target.internal
+[INFO] Routing through 127.0.0.1:8080 via ~/.proxy_router/proxychains-1.conf
+...
+
+root@node:~/proxy_router# python3 router.py conf 1     # just write the config, run it yourself
+[SUCCESS] Wrote proxychains config for 127.0.0.1:8080: ~/.proxy_router/proxychains-1.conf
+          proxychains4 -f ~/.proxy_router/proxychains-1.conf <command>
 
 root@node:~/proxy_router# python3 router.py down 1     # stop one tunnel (by id or port)
 [INFO] Stopped 1 tunnel(s) matching '1'.
@@ -50,8 +56,16 @@ root@node:~/proxy_router# python3 router.py down all    # stop only tunnels this
 [INFO] Stopped 1 tunnel(s).
 ```
 
+**Proxychains.** The safe default is a per-session config file under
+`~/.proxy_router/` — `pc <id> -- <cmd>` runs a command through a tunnel, and
+`conf <id>` just writes the config. Editing `/etc/proxychains4.conf` in place is
+opt-in behind `--system-conf` (or the `--clean` flag to remove entries); it now
+makes a backup, writes atomically, and inserts under `[ProxyList]`.
+
 The original flags (`--list`, `--proxy-id`, `--port`, `--killall`, `--proxychain`,
-`--clean`) still work as aliases.
+`--clean`) still work as aliases. Note: `--proxychain` now writes a per-session
+config instead of editing the system file; use `--system-conf` for the old
+behaviour.
 
 **`// manifest`**
 
