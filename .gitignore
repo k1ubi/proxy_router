@@ -9,3 +9,8 @@ __pycache__/
 # Local manifest with real credentials (use proxy.example.json as a template).
 # Note: Proxies/proxy.json is still tracked for now; the full manifest move
 # happens in Phase 2.
+
+# Packaging build artifacts
+*.egg-info/
+build/
+dist/
