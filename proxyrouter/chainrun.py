@@ -47,9 +47,30 @@ def resolve_specs(selector: str, store: Store | None = None) -> list[tuple[str, 
     return [(record.proxy_type, record.host, record.port)]
 
 
+def resolve_chain(selector: str, store: Store | None = None) -> list[tuple[str, str, int]]:
+    """Resolve a chain from a comma-separated selector, in hop order.
+
+    ``pc a,b -- nmap t`` routes operator traffic a -> b -> target: proxychains
+    chains the entries in the order given (strict_chain).
+    """
+    store = store or Store()
+    store.prune_dead()
+    specs: list[tuple[str, str, int]] = []
+    for part in (p.strip() for p in selector.split(",")):
+        if part:
+            specs.extend(resolve_specs(part, store))
+    if not specs:
+        raise ChainError(f"No running tunnel matches '{selector}'.")
+    return specs
+
+
+def _conf_name(selector: str) -> str:
+    return selector.replace(",", "-").replace(" ", "")
+
+
 def write_conf(selector: str, store: Store | None = None):
-    specs = resolve_specs(selector, store)
-    return proxychains.write_session_conf(specs, selector), specs
+    specs = resolve_chain(selector, store)
+    return proxychains.write_session_conf(specs, _conf_name(selector)), specs
 
 
 def run_through(selector: str, command: list[str],

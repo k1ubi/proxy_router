@@ -61,6 +61,8 @@ class SSHBackend(Backend):
             cmd += ["-p", str(opts["ssh_port"])]
         if opts.get("identity"):
             cmd += ["-i", str(opts["identity"])]
+        if opts.get("jump"):  # ProxyJump: pivot the SSH connection itself
+            cmd += ["-J", str(opts["jump"])]
         extra = opts.get("extra", [])
         if isinstance(extra, list):
             cmd += [str(x) for x in extra]
