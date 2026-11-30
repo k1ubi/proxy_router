@@ -43,6 +43,9 @@ class Backend:
     spawns_process = True
     #: Does the tunnel expose a local SOCKS listener on the chosen port?
     exposes_local_socks = True
+    #: Should `up` allocate/validate a free local port for this backend? Backends
+    #: that bind their own fixed port (e.g. ligolo's agent listener) set False.
+    allocates_local_port = True
 
     def build_command(self, tunnel: "Tunnel", port: int, key: str | None) -> list[str]:
         raise NotImplementedError

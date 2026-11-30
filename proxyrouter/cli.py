@@ -108,6 +108,11 @@ def do_up(tunnel_id: str, port, *, check: bool, proxychain: bool,
             f"(pid {r.pid}, probe: {result.probe_detail})"
         )
         print(f"          Logs: {r.log_path}")
+    for note in result.notes:
+        print(f"          Route: {note}")
+    if r.proxy_type == "tun":
+        print("          (ligolo routes via TUN; start the tunnel and add routes "
+              "in the ligolo session, then use the route hints above.)")
     if system_conf:
         proxychains.system_add(r.port)
     elif proxychain:

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import subprocess
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from . import audit, backends, expiry, paths, ports, secrets
 from .manifest import Tunnel
@@ -26,6 +26,7 @@ class LaunchResult:
     record: TunnelRecord
     ready: bool
     probe_detail: str
+    notes: list[str] = field(default_factory=list)
 
 
 def _tail(path, lines: int = 15) -> str:
@@ -80,16 +81,20 @@ def launch(
                         detail="static upstream")
         return LaunchResult(record=record, ready=True, probe_detail=probe_detail)
 
-    # Resolve the local port (auto picks a free one from the default range).
-    if port == "auto":
-        chosen = ports.pick_free()
-        if chosen is None:
-            raise LaunchError("No free port available in the default range.")
-        port = chosen
+    if backend.allocates_local_port:
+        # Resolve the local port (auto picks a free one from the default range).
+        if port == "auto":
+            chosen = ports.pick_free()
+            if chosen is None:
+                raise LaunchError("No free port available in the default range.")
+            port = chosen
+        else:
+            port = int(port)
+            if not ports.is_free(port):
+                raise LaunchError(f"Port {port} is already in use.")
     else:
-        port = int(port)
-        if not ports.is_free(port):
-            raise LaunchError(f"Port {port} is already in use.")
+        # The backend binds its own fixed port (from its proxy_spec).
+        port = backend.proxy_spec(tunnel, 0)[2]
 
     command = backend.build_command(tunnel, port, key)
     masked = secrets.masked_command(command, key)
@@ -104,7 +109,8 @@ def launch(
     with logfile:
         try:
             proc = subprocess.Popen(
-                command, stdout=logfile, stderr=subprocess.STDOUT, close_fds=True
+                command, stdin=subprocess.DEVNULL, stdout=logfile,
+                stderr=subprocess.STDOUT, close_fds=True
             )
         except (OSError, subprocess.SubprocessError) as exc:
             raise LaunchError(f"Failed to start backend: {exc}") from exc
@@ -147,4 +153,6 @@ def launch(
     audit.log_event("up", tunnel_id=tunnel.id, backend=backend.name,
                     host=host, port=port, tags=tunnel.tags,
                     detail=f"probe: {probe_detail}")
-    return LaunchResult(record=record, ready=ready, probe_detail=probe_detail)
+    notes = backend.route_hints(tunnel) if hasattr(backend, "route_hints") else []
+    return LaunchResult(record=record, ready=ready, probe_detail=probe_detail,
+                        notes=notes)
