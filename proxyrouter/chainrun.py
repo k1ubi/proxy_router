@@ -1,0 +1,62 @@
+"""Run a command through one or more running tunnels via proxychains.
+
+Phase 2: this is the safe default path. It resolves the live port(s) for a
+selector from the state store, writes a per-session proxychains config, and
+execs ``proxychains4 -f <config> -- <command>``. Nothing in ``/etc`` is touched.
+"""
+
+from __future__ import annotations
+
+import shutil
+import subprocess
+
+from . import proxychains
+from .state import Store
+
+
+class ChainError(Exception):
+    pass
+
+
+def _find_proxychains() -> str:
+    for name in ("proxychains4", "proxychains"):
+        path = shutil.which(name)
+        if path:
+            return path
+    raise ChainError(
+        "proxychains4 not found on PATH. Install proxychains-ng, or use "
+        "'conf' to get the config path and run it yourself."
+    )
+
+
+def resolve_ports(selector: str, store: Store | None = None) -> list[int]:
+    """Live port(s) for a selector (tunnel id or port), newest last."""
+    store = store or Store()
+    store.prune_dead()
+    matches = store.find(selector)
+    if not matches:
+        raise ChainError(
+            f"No running tunnel matches '{selector}'. Start one with 'up' first."
+        )
+    return [r.port for r in matches]
+
+
+def write_conf(selector: str, store: Store | None = None):
+    ports = resolve_ports(selector, store)
+    return proxychains.write_session_conf(ports, selector), ports
+
+
+def run_through(selector: str, command: list[str],
+                store: Store | None = None) -> int:
+    """Exec ``command`` through the tunnel(s) matching ``selector``."""
+    if not command:
+        raise ChainError("No command given. Usage: pc <id> -- <command ...>")
+    conf_path, ports = write_conf(selector, store)
+    binary = _find_proxychains()
+    full = [binary, "-f", str(conf_path), *command]
+    print(f"[INFO] Routing through {', '.join(f'127.0.0.1:{p}' for p in ports)} "
+          f"via {conf_path}")
+    try:
+        return subprocess.call(full)
+    except OSError as exc:
+        raise ChainError(f"Failed to run proxychains: {exc}") from exc

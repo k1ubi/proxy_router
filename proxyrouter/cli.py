@@ -1,9 +1,14 @@
 """Command-line interface.
 
-Phase 1 adds subcommands (``list``, ``up``, ``down``, ``status``) while keeping
-the original flags (``-l/--list``, ``-id/--proxy-id``, ``-p/--port``,
-``-kk/--killall``, ``--proxychain``, ``--clean``) working as aliases for one
-release, so existing muscle memory and scripts don't break.
+Subcommands: list | up <id> | down <id|port|all> | status | pc <id> -- <cmd> |
+conf <id>.  The original flags (``-l/--list``, ``-id/--proxy-id``, ``-p/--port``,
+``-kk/--killall``, ``--proxychain``, ``--clean``) still work as aliases for one
+release.
+
+Phase 2 proxychains change: ``--proxychain`` now writes a safe per-session
+config under the runtime directory instead of editing ``/etc/proxychains4.conf``.
+The old in-place system edit is still available, hardened, behind
+``--system-conf`` (and ``--clean`` cleans the system config).
 """
 
 from __future__ import annotations
@@ -11,17 +16,15 @@ from __future__ import annotations
 import argparse
 import sys
 
-from . import ports, proxychains
+from . import chainrun, ports, proxychains
 from .backends.base import BackendError
+from .chainrun import ChainError
 from .manifest import ManifestError, load_tunnels, select_tunnel
 from .runner import LaunchError, launch
 from .secrets import SecretError
 from .state import Store
 
-LEGACY_FLAGS = {
-    "-l", "--list", "-id", "--proxy-id", "-p", "--port",
-    "-kk", "--killall", "--proxychain", "--clean",
-}
+SUBCOMMANDS = {"list", "up", "down", "status", "conf", "pc"}
 
 
 # ---------- shared actions ----------
@@ -67,8 +70,15 @@ def do_status(store: Store) -> int:
     return 0
 
 
-def do_up(tunnel_id: str, port, *, check: bool, use_proxychain: bool,
-          store: Store) -> int:
+def _print_session_conf_hint(port: int, selector: str) -> None:
+    conf = proxychains.write_session_conf([port], selector)
+    print(f"[SUCCESS] Wrote proxychains config: {conf}")
+    print(f"          Run through it:  proxychains4 -f {conf} <command>")
+    print(f"          Or:              router.py pc {selector} -- <command>")
+
+
+def do_up(tunnel_id: str, port, *, check: bool, proxychain: bool,
+          system_conf: bool, store: Store) -> int:
     try:
         tunnel = select_tunnel(tunnel_id)
     except ManifestError as exc:
@@ -88,8 +98,10 @@ def do_up(tunnel_id: str, port, *, check: bool, use_proxychain: bool,
         f"(pid {r.pid}, probe: {result.probe_detail})"
     )
     print(f"          Logs: {r.log_path}")
-    if use_proxychain:
-        proxychains.add_tunnel(r.port)
+    if system_conf:
+        proxychains.system_add(r.port)
+    elif proxychain:
+        _print_session_conf_hint(r.port, r.tunnel_id)
     return 0
 
 
@@ -114,6 +126,26 @@ def do_down(selector: str, store: Store) -> int:
     return 0
 
 
+def do_conf(selector: str, store: Store) -> int:
+    try:
+        conf_path, used_ports = chainrun.write_conf(selector, store)
+    except ChainError as exc:
+        print(f"[ERROR] {exc}")
+        return 1
+    joined = ", ".join(f"127.0.0.1:{p}" for p in used_ports)
+    print(f"[SUCCESS] Wrote proxychains config for {joined}: {conf_path}")
+    print(f"          proxychains4 -f {conf_path} <command>")
+    return 0
+
+
+def do_pc(selector: str, command: list[str], store: Store) -> int:
+    try:
+        return chainrun.run_through(selector, command, store)
+    except ChainError as exc:
+        print(f"[ERROR] {exc}")
+        return 1
+
+
 # ---------- legacy flag mode ----------
 
 def _run_legacy(argv: list[str]) -> int:
@@ -129,9 +161,11 @@ def _run_legacy(argv: list[str]) -> int:
     parser.add_argument("--no-check", action="store_true",
                         help="Skip the pre-flight reachability probe.")
     parser.add_argument("--proxychain", action="store_true",
-                        help="Add tunnel to /etc/proxychains4.conf.")
+                        help="Write a safe per-session proxychains config.")
+    parser.add_argument("--system-conf", action="store_true",
+                        help="Edit /etc/proxychains4.conf in place (needs perms).")
     parser.add_argument("--clean", action="store_true",
-                        help="Remove all #router_tunnel entries from proxychains config.")
+                        help="Remove all #router_tunnel entries from the system config.")
     args = parser.parse_args(argv)
     store = Store()
 
@@ -142,12 +176,13 @@ def _run_legacy(argv: list[str]) -> int:
     rc = 0
     if args.proxy_id and args.port:
         rc = do_up(args.proxy_id, args.port, check=not args.no_check,
-                   use_proxychain=args.proxychain, store=store)
+                   proxychain=args.proxychain, system_conf=args.system_conf,
+                   store=store)
     elif args.proxy_id or args.port:
         print("[ERROR] Both --proxy-id and --port are required to start a tunnel.")
         rc = 1
     if args.clean:
-        proxychains.clean()
+        proxychains.system_clean()
     return rc
 
 
@@ -169,12 +204,23 @@ def _run_subcommands(argv: list[str]) -> int:
     p_up.add_argument("--no-check", action="store_true",
                       help="Skip the pre-flight reachability probe.")
     p_up.add_argument("--proxychain", action="store_true",
-                      help="Also add the tunnel to /etc/proxychains4.conf.")
+                      help="Write a safe per-session proxychains config.")
+    p_up.add_argument("--system-conf", action="store_true",
+                      help="Edit /etc/proxychains4.conf in place (needs perms).")
 
     p_down = sub.add_parser("down", help="Stop a tunnel by id, port, or 'all'.")
     p_down.add_argument("selector", help="Tunnel id, port, or 'all'.")
 
     sub.add_parser("status", help="Show running tunnels this tool started.")
+
+    p_conf = sub.add_parser("conf", help="Write a proxychains config for a tunnel.")
+    p_conf.add_argument("selector", help="Tunnel id or port of a running tunnel.")
+
+    p_pc = sub.add_parser(
+        "pc", help="Run a command through a tunnel: pc <id> -- <command ...>")
+    p_pc.add_argument("selector", help="Tunnel id or port of a running tunnel.")
+    p_pc.add_argument("cmd", nargs=argparse.REMAINDER,
+                      help="Command to run (prefix with --).")
 
     args = parser.parse_args(argv)
     store = Store()
@@ -185,9 +231,17 @@ def _run_subcommands(argv: list[str]) -> int:
         return do_status(store)
     if args.command == "up":
         return do_up(args.id, args.port, check=not args.no_check,
-                     use_proxychain=args.proxychain, store=store)
+                     proxychain=args.proxychain, system_conf=args.system_conf,
+                     store=store)
     if args.command == "down":
         return do_down(args.selector, store)
+    if args.command == "conf":
+        return do_conf(args.selector, store)
+    if args.command == "pc":
+        command = args.cmd
+        if command and command[0] == "--":
+            command = command[1:]
+        return do_pc(args.selector, command, store)
     return 2
 
 
@@ -196,10 +250,10 @@ def main(argv: list[str] | None = None) -> int:
     if not argv:
         _run_subcommands(["-h"])
         return 0
-    # Route to legacy mode if any legacy flag is present, else subcommands.
-    if any(a in LEGACY_FLAGS for a in argv):
-        return _run_legacy(argv)
-    return _run_subcommands(argv)
+    # First token picks the mode: a known subcommand, else the legacy flags.
+    if argv[0] in SUBCOMMANDS:
+        return _run_subcommands(argv)
+    return _run_legacy(argv)
 
 
 if __name__ == "__main__":
