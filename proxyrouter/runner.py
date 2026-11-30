@@ -1,0 +1,123 @@
+"""Launch, verify and stop tunnels.
+
+Phase 0: launch output goes to a per-tunnel log file (not devnull), the command
+line is masked before printing, and after launch we wait for the SOCKS port to
+actually open instead of assuming success. Phase 1: a state record is written on
+success so the tunnel can be listed, stopped individually and reported on.
+"""
+
+from __future__ import annotations
+
+import subprocess
+import time
+from dataclasses import dataclass
+
+from . import backends, paths, ports, secrets
+from .manifest import Tunnel
+from .state import Store, TunnelRecord
+
+
+class LaunchError(Exception):
+    pass
+
+
+@dataclass
+class LaunchResult:
+    record: TunnelRecord
+    ready: bool
+    probe_detail: str
+
+
+def _tail(path, lines: int = 15) -> str:
+    try:
+        content = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        return "\n".join(content[-lines:])
+    except OSError:
+        return "(no log output captured)"
+
+
+def launch(
+    tunnel: Tunnel,
+    port: int | str,
+    *,
+    check: bool = True,
+    ready_timeout: float = 8.0,
+    store: Store | None = None,
+) -> LaunchResult:
+    """Start ``tunnel`` on ``port`` (or 'auto'), verify it, and record it."""
+    store = store or Store()
+    backend = backends.get(tunnel.type)
+    key = secrets.resolve_secret(tunnel.psw)
+
+    # Resolve the port (auto picks a free one from the default range).
+    if port == "auto":
+        chosen = ports.pick_free()
+        if chosen is None:
+            raise LaunchError("No free port available in the default range.")
+        port = chosen
+    else:
+        port = int(port)
+        if not ports.is_free(port):
+            raise LaunchError(f"Port {port} is already in use.")
+
+    # Pre-flight reachability (honours per-tunnel TLS/header/proxy options).
+    probe_detail = "skipped"
+    if check:
+        result = backend.probe(tunnel)
+        probe_detail = result.detail
+        if not result.ok:
+            raise LaunchError(
+                f"Tunnel '{tunnel.id}' unreachable: {result.detail}"
+            )
+
+    command = backend.build_command(tunnel, port, key)
+    masked = secrets.masked_command(command, key)
+    print(f"Executing: {masked}")
+
+    log_path = paths.log_dir() / f"{tunnel.id}-{port}.log"
+    try:
+        logfile = open(log_path, "w", encoding="utf-8")
+    except OSError as exc:
+        raise LaunchError(f"Cannot open log file {log_path}: {exc}") from exc
+
+    with logfile:
+        try:
+            proc = subprocess.Popen(
+                command, stdout=logfile, stderr=subprocess.STDOUT, close_fds=True
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise LaunchError(f"Failed to start backend: {exc}") from exc
+
+        # Give it a moment; if it died at once, surface the log instead of
+        # pretending the launch worked.
+        time.sleep(0.3)
+        if proc.poll() is not None:
+            raise LaunchError(
+                f"Backend exited immediately (code {proc.returncode}).\n"
+                f"--- {log_path} ---\n{_tail(log_path)}"
+            )
+
+        ready = ports.wait_until_listening(port, timeout=ready_timeout)
+
+    if not ready:
+        # Not listening in time: tear down our own process and report.
+        try:
+            proc.terminate()
+        except OSError:
+            pass
+        raise LaunchError(
+            f"SOCKS listener on 127.0.0.1:{port} did not come up within "
+            f"{ready_timeout:g}s.\n--- {log_path} ---\n{_tail(log_path)}"
+        )
+
+    record = TunnelRecord(
+        tunnel_id=tunnel.id,
+        backend=backend.name,
+        port=port,
+        pid=proc.pid,
+        started_at=time.time(),
+        log_path=str(log_path),
+        cmd0=masked,
+    )
+    store.add(record)
+    return LaunchResult(record=record, ready=ready, probe_detail=probe_detail)
