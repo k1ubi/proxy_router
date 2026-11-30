@@ -32,6 +32,20 @@ def test_audit_render_markdown(tmp_path, monkeypatch):
     assert "web" in md and "ssh" in md
 
 
+def test_audit_render_markdown_escapes_pipes(tmp_path, monkeypatch):
+    monkeypatch.setenv("PROXY_ROUTER_HOME", str(tmp_path))
+    # A host with a pipe must not break the table layout.
+    audit.log_event("up", tunnel_id="web", backend="ssh", host="a|b", port=22)
+    md = audit.render("md")
+    assert "a\\|b" in md  # the literal pipe is escaped, not a column break
+    rows = md.splitlines()
+    header_cols = rows[0].split(" | ")
+    data_rows = rows[2:]  # after header + separator
+    # the escaped value stays in one cell, so column count matches the header
+    assert data_rows and all(
+        len(ln.split(" | ")) == len(header_cols) for ln in data_rows)
+
+
 def test_audit_render_csv(tmp_path, monkeypatch):
     monkeypatch.setenv("PROXY_ROUTER_HOME", str(tmp_path))
     audit.log_event("up", tunnel_id="web", backend="ssh", tags=["a", "b"])

@@ -32,6 +32,13 @@ def test_expiry_day_itself_is_valid():
     assert expiry.is_expired("2026-05-31", today=today) is True
 
 
+def test_expiry_default_today_is_utc():
+    from datetime import datetime, timezone
+    # The default boundary must track the UTC calendar date, not the host's
+    # local timezone, so scope is deterministic across machines.
+    assert expiry._today_utc() == datetime.now(timezone.utc).date()
+
+
 def test_expiry_bad_date():
     with pytest.raises(expiry.ExpiryError):
         expiry.is_expired("not-a-date")
