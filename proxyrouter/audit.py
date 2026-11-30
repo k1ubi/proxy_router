@@ -91,8 +91,13 @@ def render(fmt: str = "md") -> str:
     for e in events:
         endpoint = f"{e.get('host', '')}:{e.get('port', '')}".strip(":")
         tags = ", ".join(e.get("tags", []))
-        lines.append(
-            f"| {e.get('ts', '')} | {e.get('event', '')} | {e.get('tunnel_id', '')} "
-            f"| {e.get('backend', '')} | {endpoint} | {tags} | {e.get('operator', '')} |"
-        )
+        cells = [e.get("ts", ""), e.get("event", ""), e.get("tunnel_id", ""),
+                 e.get("backend", ""), endpoint, tags, e.get("operator", "")]
+        lines.append("| " + " | ".join(_md_cell(c) for c in cells) + " |")
     return "\n".join(lines) + "\n"
+
+
+def _md_cell(value: object) -> str:
+    """Make a value safe inside a Markdown table cell: escape pipes and flatten
+    newlines so one odd field (a host or tag with ``|``) can't break the table."""
+    return str(value).replace("\\", "\\\\").replace("|", "\\|").replace("\n", " ")
