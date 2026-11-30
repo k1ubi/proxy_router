@@ -30,9 +30,11 @@ def _find_proxychains() -> str:
 
 
 def resolve_specs(selector: str, store: Store | None = None) -> list[tuple[str, str, int]]:
-    """Proxy spec(s) for a selector (tunnel id or port), newest last.
+    """The single proxy spec for one selector (tunnel id or port).
 
-    A spec is (proxy_type, host, port), taken from each matching state record.
+    A spec is (proxy_type, host, port). One selector means one hop: if several
+    live records match (e.g. leftover duplicates), the newest wins, so
+    ``pc <id>`` never silently becomes a duplicated multi-hop chain.
     """
     store = store or Store()
     store.prune_dead()
@@ -41,7 +43,8 @@ def resolve_specs(selector: str, store: Store | None = None) -> list[tuple[str, 
         raise ChainError(
             f"No running tunnel matches '{selector}'. Start one with 'up' first."
         )
-    return [(r.proxy_type, r.host, r.port) for r in matches]
+    record = max(matches, key=lambda r: r.started_at)
+    return [(record.proxy_type, record.host, record.port)]
 
 
 def write_conf(selector: str, store: Store | None = None):

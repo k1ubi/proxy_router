@@ -111,6 +111,18 @@ def test_resolve_ports_none_raises(tmp_path):
         chainrun.resolve_specs("missing", store)
 
 
+def test_resolve_specs_single_hop_for_duplicate_records(tmp_path):
+    """One selector == one hop: duplicate records for an id must not turn
+    `pc <id>` into a silent multi-hop chain. Newest record wins."""
+    store = Store(tmp_path / "state.json")
+    store.add(TunnelRecord("a", "ssh", 1080, os.getpid(),
+                           time.time() - 10, "/l", "c"))
+    store.add(TunnelRecord("a", "ssh", 2080, os.getpid(),
+                           time.time(), "/l", "c"))
+    specs = chainrun.resolve_specs("a", store)
+    assert specs == [("socks5", "127.0.0.1", 2080)]
+
+
 def test_run_through_requires_command(tmp_path):
     store = Store(tmp_path / "state.json")
     store.add(TunnelRecord("a", "Neo-ReGeorg", 1080, os.getpid(),
