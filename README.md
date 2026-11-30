@@ -138,12 +138,20 @@ The `type` field picks a backend. Backend-specific settings go under `options`.
 | `chisel` | `chisel client ... :socks` | server, fingerprint; psw = `--auth` |
 | `upstream` | a static SOCKS/HTTP proxy (no process) | host, port, proxy_type |
 | `ligolo-ng` | supervises the ligolo **proxy** (agent listener) | listen, selfcert, agent_password, tun, routes |
+| `frp` | supervises an `frpc` SOCKS visitor over a relay | config, bind_port, bind_addr |
 
 `ligolo-ng` routes through a TUN interface, not a SOCKS port, so `up` manages the
 proxy process and readiness on the agent listener while `pc`/`conf`/`rotate`
 skip it. Starting the per-agent tunnel and adding routes stays a manual step in
 the ligolo session (it needs an attached session and usually root); `up` prints
 the `ip route add` hints from `options.routes` to make that quick.
+
+`frp` pivots through a relay you control: an `frpc` on the target exposes a
+`socks5` plugin as an `stcp` proxy, and a visitor `frpc` on your box binds it to
+a local port. This backend supervises the visitor and verifies that local SOCKS
+port, so `pc`/`conf`/`rotate` drive it like any other SOCKS tunnel. frp's config
+holds its own secrets (the `stcp` key) and is version-specific, so you supply the
+visitor config via `options.config` and name its `options.bind_port`.
 
 **`// manifest`**
 

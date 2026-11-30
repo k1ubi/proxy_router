@@ -18,7 +18,7 @@ from proxyrouter.state import Store
 
 def test_registry_knows_all_backends():
     names = set(backends.available())
-    assert {"neo-regeorg", "ssh", "chisel", "upstream", "ligolo-ng"} <= names
+    assert {"neo-regeorg", "ssh", "chisel", "upstream", "ligolo-ng", "frp"} <= names
 
 
 def test_get_is_case_insensitive():
@@ -181,3 +181,50 @@ def test_ligolo_route_hints():
         "sudo ip route add 10.10.0.0/24 dev ligolo",
         "sudo ip route add 192.168.1.0/24 dev ligolo",
     ]
+
+
+# ---------- frp ----------
+
+def _frp(**opts) -> Tunnel:
+    return Tunnel(id="f", type="frp", options=opts)
+
+
+def test_frp_build_command():
+    t = _frp(config="/e/frpc.toml", bind_port=10800, frpc_bin="/opt/frpc",
+             extra=["--log-level", "debug"])
+    cmd = backends.get("frp").build_command(t, 0, None)
+    assert cmd[:3] == ["/opt/frpc", "-c", "/e/frpc.toml"]
+    assert cmd[-2:] == ["--log-level", "debug"]
+
+
+def test_frp_build_command_default_bin():
+    cmd = backends.get("frp").build_command(
+        _frp(config="/e/frpc.toml", bind_port=10800), 0, None)
+    assert cmd[0] == "frpc"
+
+
+def test_frp_requires_config():
+    with pytest.raises(BackendError, match="needs options"):
+        backends.get("frp").build_command(_frp(bind_port=10800), 0, None)
+
+
+def test_frp_requires_bind_port():
+    with pytest.raises(BackendError, match="bind_port"):
+        backends.get("frp").build_command(_frp(config="/e/frpc.toml"), 0, None)
+
+
+def test_frp_bind_port_must_be_numeric():
+    with pytest.raises(BackendError, match="port number"):
+        backends.get("frp").build_command(
+            _frp(config="/e/frpc.toml", bind_port="nope"), 0, None)
+
+
+def test_frp_proxy_spec_is_local_socks():
+    t = _frp(config="/e/frpc.toml", bind_port=10800, bind_addr="127.0.0.1")
+    assert backends.get("frp").proxy_spec(t, 0) == ("socks5", "127.0.0.1", 10800)
+
+
+def test_frp_does_not_allocate_local_port():
+    b = backends.get("frp")
+    assert b.allocates_local_port is False
+    assert b.exposes_local_socks is True
