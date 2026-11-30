@@ -16,10 +16,11 @@ python3 router.py doctor   # check which backend tools you have
 
 | command | does |
 | --- | --- |
-| `list` | show tunnels in the manifest |
-| `up <id> [-p PORT] [--proxychain] [--force]` | start a tunnel (auto port by default) |
+| `list [--json]` | show tunnels in the manifest |
+| `up <id> [-p PORT] [--proxychain] [--force]` | start a single tunnel (auto port by default) |
+| `up --tag T \| --all [--dry-run] [--no-check]` | bring up a whole group at once, or preview what would run |
 | `down <id\|port\|all>` | stop tunnels this tool started |
-| `status` | show running tunnels |
+| `status [--json]` | show running tunnels |
 | `pc <id[,id2]> -- <cmd>` | run a command through a tunnel (or a chain) |
 | `conf <id[,id2]>` | write a proxychains config |
 | `watch <ids> [--interval N]` | keep tunnels up, restart dead ones |
@@ -59,6 +60,9 @@ Executing: python3 Neo-reGeorg/neoreg.py -k *** -u http://127.0.0.1/tunnel.php -
           Logs: ~/.proxy_router/logs/1-8080.log
 
 root@node:~/proxy_router# python3 router.py up 1            # auto-picks a free port
+
+root@node:~/proxy_router# python3 router.py up --tag clientA   # bring up the whole group
+root@node:~/proxy_router# python3 router.py up --all --dry-run # preview, launch nothing
 
 root@node:~/proxy_router# python3 router.py status
 ID         BACKEND        PORT   PID      UP       STATE

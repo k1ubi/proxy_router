@@ -37,6 +37,22 @@ def _tail(path, lines: int = 15) -> str:
         return "(no log output captured)"
 
 
+def preview(tunnel: Tunnel) -> str:
+    """The masked command (or a description) ``up`` would run, without launching."""
+    backend = backends.get(tunnel.type)
+    if not backend.spawns_process:
+        proxy_type, host, remote_port = backend.proxy_spec(tunnel, 0)
+        return f"(static {proxy_type} upstream {host}:{remote_port}; nothing spawned)"
+    try:
+        key = secrets.resolve_secret(tunnel.psw)
+    except Exception:
+        key = None
+    port = (backend.proxy_spec(tunnel, 0)[2]
+            if not backend.allocates_local_port else 0)
+    command = backend.build_command(tunnel, port or 8080, key)
+    return secrets.masked_command(command, key)
+
+
 def launch(
     tunnel: Tunnel,
     port: int | str,
