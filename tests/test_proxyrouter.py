@@ -154,3 +154,42 @@ def test_state_write_is_atomic_json(tmp_path):
     # file is valid JSON and no leftover temp file
     json.loads(path.read_text())
     assert not (tmp_path / "state.json.tmp").exists()
+
+
+# ---------- launch dedup (regression) ----------
+
+def test_launch_replaces_prior_record_for_same_id(tmp_path, monkeypatch):
+    """A second `up <id>` (or a watch restart of a hung tunnel) must leave
+    exactly one record for that id. Otherwise `pc <id>` silently routes
+    through a duplicated 2-hop chain and the old process leaks."""
+    from proxyrouter import backends, runner
+    from proxyrouter.backends.base import Backend
+    from proxyrouter.manifest import Tunnel
+
+    class _SleepBackend(Backend):
+        name = "sleeptest"
+
+        def build_command(self, tunnel, port, key):
+            return ["sleep", "30"]
+
+    backends.register(_SleepBackend())
+    try:
+        ports_seq = iter([9100, 9101])
+        monkeypatch.setattr(runner.ports, "pick_free", lambda: next(ports_seq))
+        monkeypatch.setattr(runner.ports, "is_free", lambda p: True)
+        monkeypatch.setattr(runner.ports, "wait_until_listening",
+                            lambda *a, **k: True)
+
+        store = Store(tmp_path / "state.json")
+        t = Tunnel(id="dup", type="sleeptest")
+        r1 = runner.launch(t, "auto", check=False, store=store).record
+        r2 = runner.launch(t, "auto", check=False, store=store).record
+
+        recs = store.records()
+        assert len(recs) == 1
+        assert recs[0].pid == r2.pid
+        assert r1.pid != r2.pid
+        assert not Store.is_alive(r1)  # the superseded process was stopped
+        store.stop(recs[0])
+    finally:
+        backends._REGISTRY.pop("sleeptest", None)

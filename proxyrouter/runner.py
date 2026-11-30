@@ -53,6 +53,13 @@ def preview(tunnel: Tunnel) -> str:
     return secrets.masked_command(command, key)
 
 
+def _stop_existing(store: Store, tunnel_id: str) -> None:
+    """Stop and drop any current record(s) for ``tunnel_id`` (exact id match)."""
+    for stale in store.records():
+        if stale.tunnel_id == tunnel_id:
+            store.stop(stale)
+
+
 def launch(
     tunnel: Tunnel,
     port: int | str,
@@ -91,6 +98,7 @@ def launch(
             pid=0, started_at=time.time(), log_path="", cmd0="",
             host=host, proxy_type=proxy_type,
         )
+        _stop_existing(store, tunnel.id)  # don't stack duplicate records
         store.add(record)
         audit.log_event("up", tunnel_id=tunnel.id, backend=backend.name,
                         host=host, port=remote_port, tags=tunnel.tags,
@@ -165,6 +173,12 @@ def launch(
         host=host,
         proxy_type=proxy_type,
     )
+    # Replace any prior record for this tunnel id before recording the new one.
+    # Otherwise a second `up <id>` (or a `watch` restart of a hung-but-alive
+    # tunnel) leaves two live records for one id, which makes `pc <id>` route
+    # through a duplicated 2-hop chain and leaks the old process. We stop the
+    # old one only now, with the replacement already confirmed ready.
+    _stop_existing(store, tunnel.id)
     store.add(record)
     audit.log_event("up", tunnel_id=tunnel.id, backend=backend.name,
                     host=host, port=port, tags=tunnel.tags,
