@@ -36,6 +36,13 @@ def _tail(path, lines: int = 15) -> str:
         return "(no log output captured)"
 
 
+def _stop_existing(store: Store, tunnel_id: str) -> None:
+    """Stop and drop any current record(s) for ``tunnel_id`` (exact id match)."""
+    for stale in store.records():
+        if stale.tunnel_id == tunnel_id:
+            store.stop(stale)
+
+
 def launch(
     tunnel: Tunnel,
     port: int | str,
@@ -119,5 +126,11 @@ def launch(
         log_path=str(log_path),
         cmd0=masked,
     )
+    # Replace any prior record for this tunnel id before recording the new one.
+    # Otherwise a second `up <id>` (or a `watch` restart of a hung-but-alive
+    # tunnel) leaves two live records for one id, which makes `pc <id>` route
+    # through a duplicated 2-hop chain and leaks the old process. We stop the
+    # old one only now, with the replacement already confirmed ready.
+    _stop_existing(store, tunnel.id)
     store.add(record)
     return LaunchResult(record=record, ready=ready, probe_detail=probe_detail)
