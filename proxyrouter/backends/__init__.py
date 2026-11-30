@@ -1,0 +1,30 @@
+"""Tunnel backends.
+
+Phase 0/1 ships only Neo-reGeorg, but behind the small ``Backend`` interface so
+Phase 3 (chisel, ligolo-ng, ssh -D, upstream proxy) can be added without
+touching the CLI or the state store.
+"""
+
+from __future__ import annotations
+
+from .base import Backend, BackendError
+from .neoreg import NeoReGeorgBackend
+
+_REGISTRY: dict[str, Backend] = {}
+
+
+def register(backend: Backend) -> None:
+    _REGISTRY[backend.name.lower()] = backend
+
+
+def get(type_name: str) -> Backend:
+    backend = _REGISTRY.get(str(type_name).lower())
+    if backend is None:
+        known = ", ".join(sorted(_REGISTRY)) or "(none)"
+        raise BackendError(f"Unknown tunnel type '{type_name}'. Known: {known}")
+    return backend
+
+
+register(NeoReGeorgBackend())
+
+__all__ = ["Backend", "BackendError", "get", "register"]

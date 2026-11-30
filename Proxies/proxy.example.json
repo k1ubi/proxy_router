@@ -1,0 +1,15 @@
+[
+    {
+        "id": "1",
+        "country": "Local",
+        "url": "http://127.0.0.1/tunnel.php",
+        "psw": "env:TUNNEL1_KEY",
+        "type": "Neo-ReGeorg",
+        "verify": true,
+        "user_agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36",
+        "headers": {},
+        "timeout": 10,
+        "tags": ["example"],
+        "notes": "Copy to proxy.json and set TUNNEL1_KEY in your environment. Keep proxy.json out of git."
+    }
+]

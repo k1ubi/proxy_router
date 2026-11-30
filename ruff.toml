@@ -1,0 +1,5 @@
+line-length = 100
+
+[lint]
+select = ["E", "F", "I", "W", "RUF"]
+# Module-level imports after code are intentional in tests (sys.path shim).
