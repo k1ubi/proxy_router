@@ -67,6 +67,20 @@ The original flags (`--list`, `--proxy-id`, `--port`, `--killall`, `--proxychain
 config instead of editing the system file; use `--system-conf` for the old
 behaviour.
 
+**`// backends`**
+
+The `type` field picks a backend. Backend-specific settings go under `options`.
+
+| type | what it runs | key `options` |
+| --- | --- | --- |
+| `Neo-ReGeorg` | `neoreg.py` webshell tunnel | url, psw |
+| `ssh` | `ssh -D` dynamic SOCKS | host, user, ssh_port, identity |
+| `chisel` | `chisel client ... :socks` | server, fingerprint; psw = `--auth` |
+| `upstream` | a static SOCKS/HTTP proxy (no process) | host, port, proxy_type |
+
+`ligolo-ng` is recognised but not yet managed (it uses a TUN interface and an
+interactive proxy, which don't fit the SOCKS/proxychains model).
+
 **`// manifest`**
 
 Copy `Proxies/proxy.example.json` to `Proxies/proxy.json` and keep the real file

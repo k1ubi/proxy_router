@@ -62,7 +62,12 @@ def do_status(store: Store) -> int:
         return 0
     print(f"{'ID':<10} {'BACKEND':<14} {'PORT':<6} {'PID':<8} {'UP':<8} STATE")
     for r in records:
-        state = "ready" if ports.is_listening(r.port) else "starting/stale"
+        if r.pid == 0:
+            state = "static"
+        elif ports.is_listening(r.port):
+            state = "ready"
+        else:
+            state = "starting/stale"
         print(
             f"{r.tunnel_id:<10} {r.backend:<14} {r.port:<6} {r.pid:<8} "
             f"{_fmt_uptime(r.uptime()):<8} {state}"
@@ -71,7 +76,7 @@ def do_status(store: Store) -> int:
 
 
 def _print_session_conf_hint(port: int, selector: str) -> None:
-    conf = proxychains.write_session_conf([port], selector)
+    conf = proxychains.write_session_conf([("socks5", "127.0.0.1", port)], selector)
     print(f"[SUCCESS] Wrote proxychains config: {conf}")
     print(f"          Run through it:  proxychains4 -f {conf} <command>")
     print(f"          Or:              router.py pc {selector} -- <command>")
@@ -93,11 +98,15 @@ def do_up(tunnel_id: str, port, *, check: bool, proxychain: bool,
         print(f"[ERROR] {exc}")
         return 1
     r = result.record
-    print(
-        f"[SUCCESS] Tunnel '{r.tunnel_id}' up on 127.0.0.1:{r.port} "
-        f"(pid {r.pid}, probe: {result.probe_detail})"
-    )
-    print(f"          Logs: {r.log_path}")
+    if r.pid == 0:  # static upstream
+        print(f"[SUCCESS] Upstream '{r.tunnel_id}' registered: "
+              f"{r.proxy_type}://{r.host}:{r.port}")
+    else:
+        print(
+            f"[SUCCESS] Tunnel '{r.tunnel_id}' up on {r.host}:{r.port} "
+            f"(pid {r.pid}, probe: {result.probe_detail})"
+        )
+        print(f"          Logs: {r.log_path}")
     if system_conf:
         proxychains.system_add(r.port)
     elif proxychain:
@@ -128,11 +137,11 @@ def do_down(selector: str, store: Store) -> int:
 
 def do_conf(selector: str, store: Store) -> int:
     try:
-        conf_path, used_ports = chainrun.write_conf(selector, store)
+        conf_path, specs = chainrun.write_conf(selector, store)
     except ChainError as exc:
         print(f"[ERROR] {exc}")
         return 1
-    joined = ", ".join(f"127.0.0.1:{p}" for p in used_ports)
+    joined = ", ".join(f"{t}://{h}:{p}" for t, h, p in specs)
     print(f"[SUCCESS] Wrote proxychains config for {joined}: {conf_path}")
     print(f"          proxychains4 -f {conf_path} <command>")
     return 0

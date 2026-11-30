@@ -8,6 +8,7 @@ success so the tunnel can be listed, stopped individually and reported on.
 
 from __future__ import annotations
 
+import os
 import subprocess
 import time
 from dataclasses import dataclass
@@ -56,7 +57,27 @@ def launch(
     backend = backends.get(tunnel.type)
     key = secrets.resolve_secret(tunnel.psw)
 
-    # Resolve the port (auto picks a free one from the default range).
+    # Pre-flight reachability (honours per-tunnel TLS/header/proxy options).
+    probe_detail = "skipped"
+    if check:
+        result = backend.probe(tunnel)
+        probe_detail = result.detail
+        if not result.ok:
+            raise LaunchError(f"Tunnel '{tunnel.id}' unreachable: {result.detail}")
+
+    # A static upstream (no local process): just record the remote endpoint so
+    # it participates in `conf`/`pc`. Nothing to spawn, nothing to kill.
+    if not backend.spawns_process:
+        proxy_type, host, remote_port = backend.proxy_spec(tunnel, 0)
+        record = TunnelRecord(
+            tunnel_id=tunnel.id, backend=backend.name, port=remote_port,
+            pid=0, started_at=time.time(), log_path="", cmd0="",
+            host=host, proxy_type=proxy_type,
+        )
+        store.add(record)
+        return LaunchResult(record=record, ready=True, probe_detail=probe_detail)
+
+    # Resolve the local port (auto picks a free one from the default range).
     if port == "auto":
         chosen = ports.pick_free()
         if chosen is None:
@@ -66,16 +87,6 @@ def launch(
         port = int(port)
         if not ports.is_free(port):
             raise LaunchError(f"Port {port} is already in use.")
-
-    # Pre-flight reachability (honours per-tunnel TLS/header/proxy options).
-    probe_detail = "skipped"
-    if check:
-        result = backend.probe(tunnel)
-        probe_detail = result.detail
-        if not result.ok:
-            raise LaunchError(
-                f"Tunnel '{tunnel.id}' unreachable: {result.detail}"
-            )
 
     command = backend.build_command(tunnel, port, key)
     masked = secrets.masked_command(command, key)
@@ -87,10 +98,14 @@ def launch(
     except OSError as exc:
         raise LaunchError(f"Cannot open log file {log_path}: {exc}") from exc
 
+    extra_env = backend.spawn_env(tunnel, key)
+    proc_env = {**os.environ, **extra_env} if extra_env else None
+
     with logfile:
         try:
             proc = subprocess.Popen(
-                command, stdout=logfile, stderr=subprocess.STDOUT, close_fds=True
+                command, stdout=logfile, stderr=subprocess.STDOUT,
+                close_fds=True, env=proc_env,
             )
         except (OSError, subprocess.SubprocessError) as exc:
             raise LaunchError(f"Failed to start backend: {exc}") from exc
@@ -104,19 +119,20 @@ def launch(
                 f"--- {log_path} ---\n{_tail(log_path)}"
             )
 
-        ready = ports.wait_until_listening(port, timeout=ready_timeout)
+        ready = backend.ready_check(tunnel, port, timeout=ready_timeout)
 
     if not ready:
-        # Not listening in time: tear down our own process and report.
+        # Not ready in time: tear down our own process and report.
         try:
             proc.terminate()
         except OSError:
             pass
         raise LaunchError(
-            f"SOCKS listener on 127.0.0.1:{port} did not come up within "
-            f"{ready_timeout:g}s.\n--- {log_path} ---\n{_tail(log_path)}"
+            f"Tunnel '{tunnel.id}' did not become ready on 127.0.0.1:{port} "
+            f"within {ready_timeout:g}s.\n--- {log_path} ---\n{_tail(log_path)}"
         )
 
+    proxy_type, host, _ = backend.proxy_spec(tunnel, port)
     record = TunnelRecord(
         tunnel_id=tunnel.id,
         backend=backend.name,
@@ -125,6 +141,8 @@ def launch(
         started_at=time.time(),
         log_path=str(log_path),
         cmd0=masked,
+        host=host,
+        proxy_type=proxy_type,
     )
     # Replace any prior record for this tunnel id before recording the new one.
     # Otherwise a second `up <id>` (or a `watch` restart of a hung-but-alive

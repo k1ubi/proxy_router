@@ -1,6 +1,6 @@
 """proxy_router: a small pivot/tunnel manager for authorized engagements.
 
-Phase 0 (hardening), Phase 1 (tunnel state), Phase 2 (safe proxychains).
+Phases 0-3: hardening, tunnel state, safe proxychains, backend plugins.
 """
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"

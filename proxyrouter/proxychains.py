@@ -40,24 +40,29 @@ tcp_connect_time_out 8000
 """
 
 
-def _proxy_line(port: int, host: str = "127.0.0.1") -> str:
-    return f"socks5 {host} {port}"
+# A proxychains proxy entry: (proxy_type, host, port), e.g. ("socks5","127.0.0.1",8080).
+ProxySpec = tuple[str, str, int]
+
+
+def _proxy_line(spec: ProxySpec) -> str:
+    proxy_type, host, port = spec
+    return f"{proxy_type} {host} {port}"
 
 
 def session_conf_path(selector: str) -> Path:
     return paths.state_dir() / f"proxychains-{selector}.conf"
 
 
-def write_session_conf(ports: list[int], selector: str,
-                       host: str = "127.0.0.1") -> Path:
-    """Write a per-session proxychains config listing ``ports`` and return it.
+def write_session_conf(specs: list[ProxySpec], selector: str) -> Path:
+    """Write a per-session proxychains config for ``specs`` and return it.
 
-    Several ports become a chain, in the order given (useful for multi-hop).
+    Each spec is (proxy_type, host, port). Several specs become a chain, in the
+    order given (useful for multi-hop).
     """
-    if not ports:
-        raise ValueError("No ports to write into a proxychains config.")
+    if not specs:
+        raise ValueError("No proxy entries to write into a proxychains config.")
     path = session_conf_path(selector)
-    body = _PREAMBLE + "".join(f"{_proxy_line(p, host)}\n" for p in ports)
+    body = _PREAMBLE + "".join(f"{_proxy_line(s)}\n" for s in specs)
     tmp = path.with_suffix(".conf.tmp")
     tmp.write_text(body, encoding="utf-8")
     tmp.replace(path)  # atomic within the runtime dir
@@ -91,7 +96,7 @@ def system_add(port: int, config_path: str = SYSTEM_CONFIG_PATH) -> None:
     if not os.access(config_path, os.W_OK):
         print(f"[ERROR] No write permission for {config_path}. Run as root or use sudo.")
         return
-    entry = f"{_proxy_line(port)} {MARKER}"
+    entry = f"{_proxy_line(('socks5', '127.0.0.1', port))} {MARKER}"
     try:
         lines = Path(config_path).read_text(encoding="utf-8").splitlines()
     except OSError as exc:

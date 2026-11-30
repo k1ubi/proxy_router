@@ -8,7 +8,11 @@ touching the CLI or the state store.
 from __future__ import annotations
 
 from .base import Backend, BackendError
+from .chisel import ChiselBackend
+from .ligolo import LigoloBackend
 from .neoreg import NeoReGeorgBackend
+from .ssh import SSHBackend
+from .upstream import UpstreamBackend
 
 _REGISTRY: dict[str, Backend] = {}
 
@@ -26,5 +30,14 @@ def get(type_name: str) -> Backend:
 
 
 register(NeoReGeorgBackend())
+register(SSHBackend())
+register(ChiselBackend())
+register(UpstreamBackend())
+register(LigoloBackend())
 
-__all__ = ["Backend", "BackendError", "get", "register"]
+
+def available() -> list[str]:
+    return sorted(_REGISTRY)
+
+
+__all__ = ["Backend", "BackendError", "available", "get", "register"]

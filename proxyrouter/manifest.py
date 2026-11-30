@@ -37,6 +37,8 @@ class Tunnel:
     tags: list[str] = field(default_factory=list)
     expires: str | None = None
     notes: str | None = None
+    # Backend-specific settings (ssh/chisel/ligolo/upstream); see each backend.
+    options: dict[str, Any] = field(default_factory=dict)
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any], index: int) -> "Tunnel":
@@ -48,13 +50,16 @@ class Tunnel:
         known = {
             "id", "type", "url", "psw", "country", "verify", "headers",
             "user_agent", "cookies", "upstream_proxy", "timeout", "tags",
-            "expires", "notes",
+            "expires", "notes", "options",
         }
         unknown = set(raw) - known
         if unknown:
             raise ManifestError(
                 f"Entry '{raw['id']}' has unknown field(s): {', '.join(sorted(unknown))}."
             )
+        options = raw.get("options", {})
+        if not isinstance(options, dict):
+            raise ManifestError(f"Entry '{raw['id']}' field 'options' must be an object.")
         return cls(
             id=str(raw["id"]),
             type=tunnel_type,
@@ -70,6 +75,7 @@ class Tunnel:
             tags=list(raw.get("tags", [])),
             expires=raw.get("expires"),
             notes=raw.get("notes"),
+            options=dict(options),
         )
 
 

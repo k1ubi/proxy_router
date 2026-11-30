@@ -35,12 +35,18 @@ class TunnelRecord:
     started_at: float
     log_path: str
     cmd0: str = ""  # argv[0..] joined, masked; used as a sanity check on reuse
+    host: str = "127.0.0.1"  # endpoint host for the proxychains entry
+    proxy_type: str = "socks5"  # proxychains proxy type (socks5/http/...)
 
     def uptime(self) -> float:
         return max(0.0, time.time() - self.started_at)
 
 
 def _pid_alive(pid: int) -> bool:
+    if pid <= 0:
+        # A static upstream (no process) records pid 0; it is never "alive",
+        # and os.kill(0, ...) would hit our own process group, so guard it.
+        return False
     if psutil is not None:
         try:
             proc = psutil.Process(pid)
@@ -80,8 +86,12 @@ class Store:
         self._write(rows)
 
     def prune_dead(self) -> list[TunnelRecord]:
-        """Drop records whose process is gone. Returns the survivors."""
-        alive = [r for r in self.records() if _pid_alive(r.pid)]
+        """Drop records whose process is gone. Returns the survivors.
+
+        Records with pid <= 0 are static upstreams (no process); they are kept
+        until explicitly removed with ``down``.
+        """
+        alive = [r for r in self.records() if r.pid <= 0 or _pid_alive(r.pid)]
         self._write([asdict(r) for r in alive])
         return alive
 

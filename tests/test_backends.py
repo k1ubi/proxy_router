@@ -1,0 +1,136 @@
+"""Tests for Phase 3 backends (ssh, chisel, upstream, ligolo, registry)."""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from proxyrouter import backends, runner
+from proxyrouter.backends.base import BackendError
+from proxyrouter.manifest import Tunnel
+from proxyrouter.state import Store
+
+# ---------- registry ----------
+
+def test_registry_knows_all_backends():
+    names = set(backends.available())
+    assert {"neo-regeorg", "ssh", "chisel", "upstream", "ligolo-ng"} <= names
+
+
+def test_get_is_case_insensitive():
+    assert backends.get("SSH").name == "ssh"
+    assert backends.get("Neo-ReGeorg").name == "Neo-ReGeorg"
+
+
+def test_get_unknown_raises():
+    with pytest.raises(BackendError, match="Unknown tunnel type"):
+        backends.get("wireguard")
+
+
+# ---------- ssh ----------
+
+def _ssh_tunnel(**opts) -> Tunnel:
+    return Tunnel(id="s", type="ssh", options=opts)
+
+
+def test_ssh_build_command_basic():
+    cmd = backends.get("ssh").build_command(
+        _ssh_tunnel(host="h", user="u", ssh_port=2222, identity="/k/id"), 8080, None)
+    assert cmd[0] == "ssh"
+    assert "-D" in cmd and "127.0.0.1:8080" in cmd
+    assert "-N" in cmd
+    assert cmd[-1] == "u@h"
+    assert "-p" in cmd and "2222" in cmd
+    assert "-i" in cmd and "/k/id" in cmd
+
+
+def test_ssh_requires_host():
+    with pytest.raises(BackendError, match="needs options"):
+        backends.get("ssh").build_command(_ssh_tunnel(), 8080, None)
+
+
+def test_ssh_password_without_sshpass(monkeypatch):
+    monkeypatch.setattr("proxyrouter.backends.ssh.shutil.which", lambda name: None)
+    with pytest.raises(BackendError, match="sshpass"):
+        backends.get("ssh").build_command(_ssh_tunnel(host="h"), 8080, "pw")
+
+
+def test_ssh_password_with_sshpass(monkeypatch):
+    monkeypatch.setattr("proxyrouter.backends.ssh.shutil.which",
+                        lambda name: "/usr/bin/sshpass")
+    t = _ssh_tunnel(host="h")
+    cmd = backends.get("ssh").build_command(t, 8080, "pw")
+    # password goes via SSHPASS env (-e), never into argv (no `ps` exposure)
+    assert cmd[:2] == ["/usr/bin/sshpass", "-e"]
+    assert "pw" not in cmd
+    assert "-p" not in cmd
+    assert "ssh" in cmd
+    assert backends.get("ssh").spawn_env(t, "pw") == {"SSHPASS": "pw"}
+    assert backends.get("ssh").spawn_env(t, None) is None
+
+
+# ---------- chisel ----------
+
+def test_chisel_build_command():
+    t = Tunnel(id="c", type="chisel", options={"server": "https://h:8080",
+                                               "fingerprint": "abc"})
+    cmd = backends.get("chisel").build_command(t, 9090, "user:pass")
+    assert cmd[:2] == ["chisel", "client"]
+    assert "--auth" in cmd and "user:pass" in cmd
+    assert "--fingerprint" in cmd and "abc" in cmd
+    assert cmd[-1] == "127.0.0.1:9090:socks"
+    assert "https://h:8080" in cmd
+
+
+def test_chisel_requires_server():
+    with pytest.raises(BackendError, match="needs options"):
+        backends.get("chisel").build_command(Tunnel(id="c", type="chisel"), 9090, None)
+
+
+# ---------- upstream ----------
+
+def test_upstream_proxy_spec():
+    t = Tunnel(id="u", type="upstream",
+               options={"host": "10.0.0.5", "port": 1080, "proxy_type": "socks5"})
+    spec = backends.get("upstream").proxy_spec(t, 0)
+    assert spec == ("socks5", "10.0.0.5", 1080)
+
+
+def test_upstream_requires_host_port():
+    t = Tunnel(id="u", type="upstream", options={"host": "10.0.0.5"})
+    with pytest.raises(BackendError, match="host and options"):
+        backends.get("upstream").proxy_spec(t, 0)
+
+
+def test_upstream_rejects_bad_type():
+    t = Tunnel(id="u", type="upstream",
+               options={"host": "h", "port": 1, "proxy_type": "wireguard"})
+    with pytest.raises(BackendError, match="proxy_type"):
+        backends.get("upstream").proxy_spec(t, 0)
+
+
+def test_upstream_launch_records_without_process(tmp_path, monkeypatch):
+    monkeypatch.setenv("PROXY_ROUTER_HOME", str(tmp_path))
+    store = Store(tmp_path / "state.json")
+    t = Tunnel(id="u", type="upstream",
+               options={"host": "10.0.0.5", "port": 1080, "proxy_type": "http"})
+    result = runner.launch(t, "auto", check=False, store=store)
+    r = result.record
+    assert r.pid == 0
+    assert (r.proxy_type, r.host, r.port) == ("http", "10.0.0.5", 1080)
+    # a pid-0 record survives pruning and can be removed by down
+    assert store.prune_dead()
+    store.stop(r)
+    assert store.records() == []
+
+
+# ---------- ligolo (deferred) ----------
+
+def test_ligolo_is_registered_but_unsupported():
+    with pytest.raises(BackendError, match="not yet a managed backend"):
+        backends.get("ligolo-ng").build_command(
+            Tunnel(id="l", type="ligolo-ng"), 8080, None)
