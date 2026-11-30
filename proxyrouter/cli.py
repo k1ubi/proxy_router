@@ -16,7 +16,7 @@ from __future__ import annotations
 import argparse
 import sys
 
-from . import audit, chainrun, health, ops, ports, proxychains
+from . import audit, chainrun, health, ops, ports, proxychains, rotation
 from .backends.base import BackendError
 from .chainrun import ChainError
 from .manifest import ManifestError, load_tunnels, select_tunnel
@@ -25,7 +25,7 @@ from .secrets import SecretError
 from .state import Store
 
 SUBCOMMANDS = {"list", "up", "down", "status", "conf", "pc", "watch",
-               "report", "teardown", "doctor"}
+               "report", "teardown", "doctor", "rotate"}
 
 
 # ---------- shared actions ----------
@@ -183,6 +183,24 @@ def do_teardown(system: bool, store: Store) -> int:
     return 0
 
 
+def do_rotate(selector: str | None, tag: str | None, listen: str,
+              strategy: str, store: Store) -> int:
+    tunnels = []
+    if tag:
+        try:
+            tunnels = load_tunnels()
+        except ManifestError as exc:
+            print(f"[ERROR] {exc}")
+            return 1
+    try:
+        upstreams = rotation.select_upstreams(selector, tag, store, tunnels)
+    except rotation.RotationError as exc:
+        print(f"[ERROR] {exc}")
+        return 1
+    rotation.run(listen, upstreams, strategy=strategy)
+    return 0
+
+
 def do_doctor() -> int:
     rows = ops.doctor()
     print(f"{'TOOL':<14} {'STATUS':<10} NEEDED BY")
@@ -294,6 +312,16 @@ def _run_subcommands(argv: list[str]) -> int:
 
     sub.add_parser("doctor", help="Check which backend tools are installed.")
 
+    p_rot = sub.add_parser(
+        "rotate", help="Expose one SOCKS5 port that rotates across a tunnel group.")
+    p_rot.add_argument("selector", nargs="?",
+                       help="Comma-separated tunnel ids (or use --tag).")
+    p_rot.add_argument("--tag", help="Rotate across all running tunnels with this tag.")
+    p_rot.add_argument("--listen", default="127.0.0.1:1090",
+                       help="Local address to listen on (default 127.0.0.1:1090).")
+    p_rot.add_argument("--strategy", choices=["roundrobin", "random"],
+                       default="roundrobin", help="Rotation strategy.")
+
     args = parser.parse_args(argv)
     store = Store()
 
@@ -322,6 +350,8 @@ def _run_subcommands(argv: list[str]) -> int:
         return do_teardown(args.system_conf, store)
     if args.command == "doctor":
         return do_doctor()
+    if args.command == "rotate":
+        return do_rotate(args.selector, args.tag, args.listen, args.strategy, store)
     return 2
 
 

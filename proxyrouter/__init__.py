@@ -3,4 +3,4 @@
 Phases 0-5: hardening, state, proxychains, backends, chaining, hygiene+packaging.
 """
 
-__version__ = "0.6.0"
+__version__ = "0.7.0"
