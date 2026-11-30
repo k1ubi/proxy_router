@@ -12,3 +12,8 @@ dist/
 
 # Local manifest with real credentials (use proxy.example.json as a template).
 Proxies/proxy.json
+
+# Packaging build artifacts
+*.egg-info/
+build/
+dist/

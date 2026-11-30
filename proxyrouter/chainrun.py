@@ -33,9 +33,11 @@ _PROXYCHAINS_TYPES = {"socks4", "socks5", "http"}
 
 
 def resolve_specs(selector: str, store: Store | None = None) -> list[tuple[str, str, int]]:
-    """Proxy spec(s) for a single selector (tunnel id or port), newest last.
+    """The single proxy spec for one selector (tunnel id or port).
 
-    A spec is (proxy_type, host, port), taken from each matching state record.
+    A spec is (proxy_type, host, port). One selector means one hop: if several
+    live records match (e.g. leftover duplicates), the newest wins, so
+    ``pc <id>`` never silently becomes a duplicated multi-hop chain.
     """
     store = store or Store()
     store.prune_dead()
@@ -44,14 +46,14 @@ def resolve_specs(selector: str, store: Store | None = None) -> list[tuple[str, 
         raise ChainError(
             f"No running tunnel matches '{selector}'. Start one with 'up' first."
         )
-    bad = [r for r in matches if r.proxy_type not in _PROXYCHAINS_TYPES]
-    if bad:
-        kinds = ", ".join(sorted({r.proxy_type for r in bad}))
+    record = max(matches, key=lambda r: r.started_at)
+    if record.proxy_type not in _PROXYCHAINS_TYPES:
         raise ChainError(
-            f"Tunnel '{selector}' is a {kinds} tunnel, which proxychains can't use "
-            "(ligolo routes via TUN and the host routing table, not a proxy)."
+            f"Tunnel '{selector}' is a {record.proxy_type} tunnel, which "
+            "proxychains can't use (ligolo routes via TUN and the host routing "
+            "table, not a proxy)."
         )
-    return [(r.proxy_type, r.host, r.port) for r in matches]
+    return [(record.proxy_type, record.host, record.port)]
 
 
 def resolve_chain(selector: str, store: Store | None = None) -> list[tuple[str, str, int]]:
