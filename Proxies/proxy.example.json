@@ -1,15 +1,45 @@
 [
     {
-        "id": "1",
+        "id": "web",
         "country": "Local",
         "url": "http://127.0.0.1/tunnel.php",
         "psw": "env:TUNNEL1_KEY",
         "type": "Neo-ReGeorg",
         "verify": true,
         "user_agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36",
-        "headers": {},
         "timeout": 10,
         "tags": ["example"],
-        "notes": "Copy to proxy.json and set TUNNEL1_KEY in your environment. Keep proxy.json out of git."
+        "notes": "Copy to proxy.json, set TUNNEL1_KEY, keep proxy.json out of git."
+    },
+    {
+        "id": "jump",
+        "type": "ssh",
+        "tags": ["example"],
+        "options": {
+            "host": "10.0.0.9",
+            "user": "operator",
+            "ssh_port": 22,
+            "identity": "~/.ssh/engagement_key"
+        }
+    },
+    {
+        "id": "edge",
+        "type": "chisel",
+        "psw": "env:CHISEL_AUTH",
+        "tags": ["example"],
+        "options": {
+            "server": "https://edge.example.com:8080",
+            "fingerprint": "SHA256:xxxxxxxx"
+        }
+    },
+    {
+        "id": "corp",
+        "type": "upstream",
+        "tags": ["example"],
+        "options": {
+            "host": "10.0.0.5",
+            "port": 1080,
+            "proxy_type": "socks5"
+        }
     }
 ]

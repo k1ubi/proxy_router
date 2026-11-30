@@ -18,7 +18,7 @@ from proxyrouter.state import Store, TunnelRecord
 
 def test_write_session_conf(tmp_path, monkeypatch):
     monkeypatch.setenv("PROXY_ROUTER_HOME", str(tmp_path))
-    path = proxychains.write_session_conf([1080], "1")
+    path = proxychains.write_session_conf([("socks5", "127.0.0.1", 1080)], "1")
     text = path.read_text()
     assert "[ProxyList]" in text
     assert "socks5 127.0.0.1 1080" in text
@@ -27,7 +27,8 @@ def test_write_session_conf(tmp_path, monkeypatch):
 
 def test_write_session_conf_multi_hop_order(tmp_path, monkeypatch):
     monkeypatch.setenv("PROXY_ROUTER_HOME", str(tmp_path))
-    path = proxychains.write_session_conf([1080, 1081], "chain")
+    specs = [("socks5", "127.0.0.1", 1080), ("socks5", "127.0.0.1", 1081)]
+    path = proxychains.write_session_conf(specs, "chain")
     lines = [ln for ln in path.read_text().splitlines() if ln.startswith("socks5")]
     assert lines == ["socks5 127.0.0.1 1080", "socks5 127.0.0.1 1081"]
 
@@ -40,7 +41,7 @@ def test_write_session_conf_empty_rejected(tmp_path, monkeypatch):
 
 def test_session_conf_is_atomic(tmp_path, monkeypatch):
     monkeypatch.setenv("PROXY_ROUTER_HOME", str(tmp_path))
-    proxychains.write_session_conf([1080], "1")
+    proxychains.write_session_conf([("socks5", "127.0.0.1", 1080)], "1")
     # no leftover temp file in the runtime dir
     assert not list(Path(tmp_path).glob("*.tmp"))
 
@@ -94,20 +95,20 @@ def test_system_clean_removes_only_marked(tmp_path):
     assert "socks4 127.0.0.1 9050" in text
 
 
-# ---------- chainrun port resolution ----------
+# ---------- chainrun spec resolution ----------
 
 def test_resolve_ports_from_state(tmp_path):
     store = Store(tmp_path / "state.json")
     store.add(TunnelRecord("a", "Neo-ReGeorg", 1080, os.getpid(),
                            time.time(), "/l", "c"))
-    assert chainrun.resolve_ports("a", store) == [1080]
-    assert chainrun.resolve_ports("1080", store) == [1080]
+    assert chainrun.resolve_specs("a", store) == [("socks5", "127.0.0.1", 1080)]
+    assert chainrun.resolve_specs("1080", store) == [("socks5", "127.0.0.1", 1080)]
 
 
 def test_resolve_ports_none_raises(tmp_path):
     store = Store(tmp_path / "state.json")
     with pytest.raises(chainrun.ChainError):
-        chainrun.resolve_ports("missing", store)
+        chainrun.resolve_specs("missing", store)
 
 
 def test_run_through_requires_command(tmp_path):

@@ -29,8 +29,11 @@ def _find_proxychains() -> str:
     )
 
 
-def resolve_ports(selector: str, store: Store | None = None) -> list[int]:
-    """Live port(s) for a selector (tunnel id or port), newest last."""
+def resolve_specs(selector: str, store: Store | None = None) -> list[tuple[str, str, int]]:
+    """Proxy spec(s) for a selector (tunnel id or port), newest last.
+
+    A spec is (proxy_type, host, port), taken from each matching state record.
+    """
     store = store or Store()
     store.prune_dead()
     matches = store.find(selector)
@@ -38,12 +41,12 @@ def resolve_ports(selector: str, store: Store | None = None) -> list[int]:
         raise ChainError(
             f"No running tunnel matches '{selector}'. Start one with 'up' first."
         )
-    return [r.port for r in matches]
+    return [(r.proxy_type, r.host, r.port) for r in matches]
 
 
 def write_conf(selector: str, store: Store | None = None):
-    ports = resolve_ports(selector, store)
-    return proxychains.write_session_conf(ports, selector), ports
+    specs = resolve_specs(selector, store)
+    return proxychains.write_session_conf(specs, selector), specs
 
 
 def run_through(selector: str, command: list[str],
@@ -51,11 +54,11 @@ def run_through(selector: str, command: list[str],
     """Exec ``command`` through the tunnel(s) matching ``selector``."""
     if not command:
         raise ChainError("No command given. Usage: pc <id> -- <command ...>")
-    conf_path, ports = write_conf(selector, store)
+    conf_path, specs = write_conf(selector, store)
     binary = _find_proxychains()
     full = [binary, "-f", str(conf_path), *command]
-    print(f"[INFO] Routing through {', '.join(f'127.0.0.1:{p}' for p in ports)} "
-          f"via {conf_path}")
+    routed = ", ".join(f"{t}://{h}:{p}" for t, h, p in specs)
+    print(f"[INFO] Routing through {routed} via {conf_path}")
     try:
         return subprocess.call(full)
     except OSError as exc:
